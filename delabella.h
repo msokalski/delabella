@@ -213,6 +213,20 @@ struct IDelaBella2
 	// they have indices from GetNumInputPoints() up, GetVertexByIndex() accepts them
 	virtual I GetNumAddedPoints() const = 0;
 
+	// same as ConstrainEdges(), but where an edge crosses another constraint a point is inserted, so both are kept
+	// call it instead of ConstrainEdges(), before FloodFill()
+	// - an edge is led through a vertex which is on it, but for rounding of coordinates, if both form a face
+	//   no point is inserted if the crossing is at such a vertex
+	//   each of them moves the edge a bit, which adds up if there are many in a row
+	// - result is constrained Delaunay even if some constraints had to be broken
+	// <unresolved> receives number of crossings which were not split, the older constraint is broken there
+	//   that happens if there are no more points allowed, or in rare cases when there is no room between other edges
+	// <max_points> limits number of inserted points, negative = no limit
+	// vertex and simplex pointers taken before the call are no longer valid
+	// returns number of inserted points, or -1 if there is not enough memory
+	//   some constraints are missing then, start again from Triangulate()
+	virtual I ConstrainAndSplitEdges(I edges, const I* pa, const I* pb, size_t advance_bytes, I* unresolved = 0, I max_points = -1) = 0;
+
 	protected: virtual ~IDelaBella2() = 0; // please use Destroy()
 };
 

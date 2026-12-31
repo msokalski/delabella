@@ -1395,7 +1395,8 @@ struct CDelaBella2 : IDelaBella2<T, I>
 	}
 
 	// private
-	Face *FindConstraintOffenders(Vert *va, Vert *vb, Face ***ptail, Vert **restart)
+	// can stop at the first fixed edge
+	Face *FindConstraintOffenders(Vert *va, Vert *vb, Face ***ptail, Vert **restart, bool until_fixed = false)
 	{
 		static const int rotate[3][3] = {{0, 1, 2}, {1, 2, 0}, {2, 0, 1}};
 		static const int other_vert[3][2] = {{1, 2}, {2, 0}, {0, 1}};
@@ -1516,6 +1517,14 @@ struct CDelaBella2 : IDelaBella2<T, I>
 			// add edge
 			*tail = N;
 			tail = (Face **)&N->next;
+
+			if (until_fixed && N->IsEdgeFixed(0))
+			{
+				*restart = 0;
+				*tail = 0;
+				*ptail = tail;
+				return list;
+			}
 
 			// what is our next face?
 			Face *F = (Face *)(N->f[0]);
@@ -2558,6 +2567,515 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		v->sew = cav.fan[0];
 
 		cav.faces.clear();
+	}
+
+	// private:
+	// position of the edge of f opposite to v[at] in the face across it
+	static int BackOf(const Face *f, int at)
+	{
+		const Face *g = (const Face *)f->f[at];
+		int back = 0;
+		while (g->f[back] != f || g->v[NextOf(back)] != f->v[PrevOf(at)])
+			back++;
+		return back;
+	}
+
+	// replaces the edge opposite to v[at] by the other diagonal, both faces together must be convex
+	void FlipEdge(Face *f, int at)
+	{
+		Face *g = (Face *)f->f[at];
+		const int back = BackOf(f, at);
+
+		Vert *u = (Vert *)f->v[at];
+		Vert *a = (Vert *)f->v[NextOf(at)];
+		Vert *b = (Vert *)f->v[PrevOf(at)];
+		Vert *w = (Vert *)g->v[back];
+
+		Face *ua = (Face *)f->f[PrevOf(at)];
+		Face *bu = (Face *)f->f[NextOf(at)];
+		Face *aw = (Face *)g->f[NextOf(back)];
+		Face *wb = (Face *)g->f[PrevOf(back)];
+
+		const uint8_t ua_bits = f->GetEdgeBits(PrevOf(at));
+		const uint8_t bu_bits = f->GetEdgeBits(NextOf(at));
+		const uint8_t aw_bits = g->GetEdgeBits(NextOf(back));
+		const uint8_t wb_bits = g->GetEdgeBits(PrevOf(back));
+
+		// two of the outer edges move to the other face
+		int i = 0;
+		while (bu->v[NextOf(i)] != u || bu->v[PrevOf(i)] != b)
+			i++;
+		bu->f[i] = g;
+		i = 0;
+		while (aw->v[NextOf(i)] != w || aw->v[PrevOf(i)] != a)
+			i++;
+		aw->f[i] = f;
+
+		f->v[0] = u;
+		f->v[1] = a;
+		f->v[2] = w;
+		f->f[0] = aw;
+		f->f[1] = g;
+		f->f[2] = ua;
+		f->SetEdgeBits(0, aw_bits);
+		f->SetEdgeBits(1, 0);
+		f->SetEdgeBits(2, ua_bits);
+
+		g->v[0] = u;
+		g->v[1] = w;
+		g->v[2] = b;
+		g->f[0] = wb;
+		g->f[1] = bu;
+		g->f[2] = f;
+		g->SetEdgeBits(0, wb_bits);
+		g->SetEdgeBits(1, bu_bits);
+		g->SetEdgeBits(2, 0);
+
+		u->sew = f;
+		a->sew = f;
+		w->sew = f;
+		b->sew = g;
+	}
+
+	// adds a face to the list RestoreDelaunay() starts from
+	static void QueueFace(Face **todo, Face *f)
+	{
+		if (f->index == IDX_QUEUED)
+			return;
+		f->index = IDX_QUEUED;
+		f->next = *todo;
+		*todo = f;
+	}
+
+	// flips edges of listed faces, and of faces changed by that, until all are Delaunay
+	void RestoreDelaunay(Face *todo)
+	{
+		while (todo)
+		{
+			Face *f = todo;
+			todo = (Face *)f->next;
+			f->index = IDX_NONE;
+
+			for (int i = 0; i < 3; i++)
+			{
+				if (IsBlocked(f, i))
+					continue;
+
+				Face *g = (Face *)f->f[i];
+				if (f->dotP(*(Vert *)g->v[BackOf(f, i)]))
+				{
+					FlipEdge(f, i);
+					QueueFace(&todo, f);
+					QueueFace(&todo, g);
+					break;
+				}
+			}
+		}
+	}
+
+	// makes the edge of f opposite to v[at] an ordinary one
+	void ReleaseEdge(Face *f, int at)
+	{
+		Face *g = (Face *)f->f[at];
+		g->SetEdgeBits(BackOf(f, at), 0);
+		f->SetEdgeBits(at, 0);
+
+		Face *todo = 0;
+		QueueFace(&todo, f);
+		if (g->IsDelaunay())
+			QueueFace(&todo, g);
+		RestoreDelaunay(todo);
+	}
+
+	// remembers v if it is closer to p than all before, dist2 is squared distance of the closest one
+	static void KeepClosest(const Vert &p, const Vert *v, T &dist2, const Vert *&closest)
+	{
+		const T dx = v->x - p.x;
+		const T dy = v->y - p.y;
+		const T d = dx * dx + dy * dy;
+		if (d <= dist2)
+		{
+			dist2 = d;
+			closest = v;
+		}
+	}
+
+	// rounding moves points by a few digits
+	static T GetReach(const Vert *a, const Vert *b, const Vert *c, const Vert *d)
+	{
+		const T ab = std::max(std::max(std::abs(a->x), std::abs(a->y)), std::max(std::abs(b->x), std::abs(b->y)));
+		const T cd = std::max(std::max(std::abs(c->x), std::abs(c->y)), std::max(std::abs(d->x), std::abs(d->y)));
+		return 16 * std::numeric_limits<T>::epsilon() * std::max(ab, cd);
+	}
+
+	// checks if v is on the edge a-b, but for <reach>
+	static bool IsOnEdge(const Vert *v, const Vert *a, const Vert *b, T reach)
+	{
+		const T ax = a->x - v->x;
+		const T ay = a->y - v->y;
+		const T bx = b->x - v->x;
+		const T by = b->y - v->y;
+		if (!(ax * bx + ay * by < 0))
+			return false;
+		const T dx = b->x - a->x;
+		const T dy = b->y - a->y;
+		const T area2 = predicates::adaptive::orient2d(a->x, a->y, b->x, b->y, v->x, v->y);
+		return std::abs(area2) <= reach * std::sqrt(dx * dx + dy * dy);
+	}
+
+	// finds a fixed edge of f with the opposite vertex on it, but for <reach>
+	static int FindFlatSide(const Face *f, T reach)
+	{
+		for (int i = 0; i < 3; i++)
+		{
+			if (f->IsEdgeFixed(i) && IsOnEdge((const Vert *)f->v[i], (const Vert *)f->v[NextOf(i)], (const Vert *)f->v[PrevOf(i)], reach))
+				return i;
+		}
+		return -1;
+	}
+
+	// leads the fixed edge of f opposite to v[at] through v[at], both parts are added to <fixed>
+	void BendToApex(Face *f, int at, std::vector<std::pair<I, I>> &fixed)
+	{
+		const I a = (I)((const Vert *)f->v[NextOf(at)] - vert_alloc);
+		const I b = (I)((const Vert *)f->v[PrevOf(at)] - vert_alloc);
+		const I via = (I)((const Vert *)f->v[at] - vert_alloc);
+		fixed.push_back(std::make_pair(a, via));
+		fixed.push_back(std::make_pair(via, b));
+
+		// an edge given twice has to stay even
+		int times = 2;
+		if (f->GetEdgeBits(at) & 0b00001000)
+			times = 1;
+
+		// both parts are the other sides of f
+		for (int i = 0; i < times; i++)
+		{
+			((Face *)f->f[NextOf(at)])->ToggleEdgeFixed(BackOf(f, NextOf(at)));
+			((Face *)f->f[PrevOf(at)])->ToggleEdgeFixed(BackOf(f, PrevOf(at)));
+			f->ToggleEdgeFixed(NextOf(at));
+			f->ToggleEdgeFixed(PrevOf(at));
+		}
+		ReleaseEdge(f, at);
+	}
+
+	// releases the fixed edge of f opposite to v[at], and adds its parts from both ends to <via> to <todo>
+	void BendFixedEdge(Face *f, int at, I via, std::vector<std::pair<I, I>> &todo)
+	{
+		const I a = (I)((const Vert *)f->v[NextOf(at)] - vert_alloc);
+		const I b = (I)((const Vert *)f->v[PrevOf(at)] - vert_alloc);
+
+		int times = 2;
+		if (f->GetEdgeBits(at) & 0b00001000)
+			times = 1;
+		for (int i = 0; i < times; i++)
+		{
+			todo.push_back(std::make_pair(a, via));
+			todo.push_back(std::make_pair(via, b));
+		}
+		ReleaseEdge(f, at);
+	}
+
+	// leads <fixed> edges through vertices which form flat faces with them, stops after <max_bends>
+	void BendToVertices(std::vector<std::pair<I, I>> &fixed, size_t &bends, size_t max_bends)
+	{
+		while (!fixed.empty())
+		{
+			const Vert *a = vert_alloc + fixed.back().first;
+			const Vert *b = vert_alloc + fixed.back().second;
+			fixed.pop_back();
+
+			Face *side[2];
+			int at[2];
+			if (bends >= max_bends || !FindEdgeFaces(a, b, side, at) || !side[0]->IsEdgeFixed(at[0]))
+				continue;
+
+			for (int i = 0; i < 2; i++)
+			{
+				const Vert *v = (const Vert *)side[i]->v[at[i]];
+				if (side[i]->IsDelaunay() && IsOnEdge(v, a, b, GetReach(a, b, v, v)))
+				{
+					bends++;
+					BendToApex(side[i], at[i], fixed);
+					break;
+				}
+			}
+		}
+	}
+
+	// inserts p on the edge of f opposite to v[at], both halves stay fixed
+	// if a vertex is found within <reach> of p, it is returned in <closest> and nothing is inserted
+	bool SplitFixedEdge(Cavity &cav, Face *f, int at, const Vert &p, T reach, const Vert *&closest)
+	{
+		closest = 0;
+
+		Face *g = (Face *)f->f[at];
+		if (!g->IsDelaunay())
+			return false;
+
+		Vert *a = (Vert *)f->v[NextOf(at)];
+		Vert *b = (Vert *)f->v[PrevOf(at)];
+		const int back = BackOf(f, at);
+
+		T dist2 = reach * reach;
+		KeepClosest(p, a, dist2, closest);
+		KeepClosest(p, b, dist2, closest);
+		KeepClosest(p, (const Vert *)f->v[at], dist2, closest);
+		KeepClosest(p, (const Vert *)g->v[back], dist2, closest);
+		if (closest)
+			return false;
+
+		const uint8_t bits = f->GetEdgeBits(at);
+		f->SetEdgeBits(at, 0);
+		g->SetEdgeBits(back, 0);
+
+		bool ok = false;
+		try
+		{
+			// both faces have to go, which takes care of the edge between them
+			// p may be on either side of it because of rounding
+			ok = FindCavity(cav, f, p) && g->index == IDX_CAVITY;
+			if (!ok)
+			{
+				ClearCavity(cav);
+				ok = FindCavity(cav, g, p) && f->index == IDX_CAVITY;
+			}
+
+			if (ok)
+			{
+				for (size_t i = 0; i < cav.rim.size(); i++)
+					KeepClosest(p, cav.rim[i].a, dist2, closest);
+				ok = !closest;
+			}
+
+			if (ok)
+				FillCavity(cav, p);
+		}
+		catch (std::bad_alloc &)
+		{
+			ClearCavity(cav);
+			f->SetEdgeBits(at, bits);
+			g->SetEdgeBits(back, bits);
+			throw;
+		}
+
+		if (!ok)
+		{
+			ClearCavity(cav);
+			f->SetEdgeBits(at, bits);
+			g->SetEdgeBits(back, bits);
+			return false;
+		}
+
+		for (size_t i = 0; i < cav.fan.size(); i++)
+		{
+			// v[1] of every fan face starts its rim edge, its edges 2 and 1 go to v[1] and v[2]
+			if (cav.fan[i]->v[1] == a || cav.fan[i]->v[1] == b)
+				cav.fan[i]->SetEdgeBits(2, bits);
+			if (cav.fan[i]->v[2] == a || cav.fan[i]->v[2] == b)
+				cav.fan[i]->SetEdgeBits(1, bits);
+		}
+
+		ClearCavity(cav);
+
+		Face *todo = 0;
+		for (size_t i = 0; i < cav.fan.size(); i++)
+			QueueFace(&todo, cav.fan[i]);
+		RestoreDelaunay(todo);
+		return true;
+	}
+
+	virtual I ConstrainAndSplitEdges(I edges, const I *pa, const I *pb, size_t advance_bytes, I *unresolved, I max_points)
+	{
+		if (advance_bytes == 0)
+			advance_bytes = 2 * sizeof(I);
+
+		if (unresolved)
+			*unresolved = 0;
+
+		if (!first_dela_face)
+			return 0;
+
+		uint64_t time0 = uSec();
+
+		if (errlog_proc)
+			errlog_proc(errlog_file, "[...] constraining ");
+
+		if (max_points < 0 || max_points > GetSpareIndices())
+			max_points = GetSpareIndices();
+
+		I added = 0;
+		bool failed = false;
+		int unfixed = 0;
+
+		try
+		{
+			Cavity cav;
+			// positions in vert_alloc, last one goes first
+			// rest of an edge starts at its far end, a new vertex may have lots of faces around
+			std::vector<std::pair<I, I>> todo;
+			std::vector<std::pair<I, I>> fixed; // edges not checked for vertices beside them yet
+			size_t max_bends = 16 * ((size_t)edges + (size_t)unique_points); // could go on forever
+			size_t bends = 0;
+			int percent = 0;
+
+			for (I con = 0; con < edges && !failed; con++)
+			{
+				if (errlog_proc && (int)((double)con * 100 / edges) > percent)
+				{
+					percent = (int)((double)con * 100 / edges);
+					errlog_proc(errlog_file, "\r[%2d%%] constraining ", percent);
+				}
+
+				const Vert *first = (const Vert *)GetVertexByIndex(*(const I *)((const char *)pa + (intptr_t)con * advance_bytes));
+				const Vert *last = (const Vert *)GetVertexByIndex(*(const I *)((const char *)pb + (intptr_t)con * advance_bytes));
+				if (!first || !last)
+					continue;
+
+				todo.push_back(std::make_pair((I)(first - vert_alloc), (I)(last - vert_alloc)));
+
+				while (!todo.empty())
+				{
+					const std::pair<I, I> e = todo.back();
+					todo.pop_back();
+					if (e.first == e.second)
+						continue;
+
+					Vert *va = vert_alloc + e.first;
+					Vert *vb = vert_alloc + e.second;
+
+					Face **tail = 0;
+					Vert *restart = 0;
+					Face *f = FindConstraintOffenders(va, vb, &tail, &restart, true);
+					while (f && !f->IsEdgeFixed(0))
+						f = (Face *)f->next;
+
+					if (!f)
+					{
+						if (restart)
+						{
+							// passes through a vertex
+							todo.push_back(std::make_pair(e.second, (I)(restart - vert_alloc)));
+							vb = restart;
+						}
+						ConstrainEdge(va, vb, unfixed);
+						fixed.push_back(std::make_pair((I)(va - vert_alloc), (I)(vb - vert_alloc)));
+						BendToVertices(fixed, bends, max_bends);
+						continue;
+					}
+
+					// crosses a fixed edge
+					const Vert *c = (const Vert *)f->v[1];
+					const Vert *d = (const Vert *)f->v[2];
+
+					// not only signs matter here, edges may cross at a tiny angle
+					const T sc = std::abs(predicates::exact::orient2d(va->x, va->y, vb->x, vb->y, c->x, c->y));
+					const T sd = std::abs(predicates::exact::orient2d(va->x, va->y, vb->x, vb->y, d->x, d->y));
+					if (sd < sc)
+						std::swap(c, d);
+					const I ic = (I)(c - vert_alloc);
+					const I id = (I)(d - vert_alloc);
+
+					const T reach = GetReach(va, vb, c, d);
+
+					// no point fits into a flat face, get rid of it
+					Face *flat = f;
+					int side = FindFlatSide(f, reach);
+					if (side < 0 && f->f[0]->IsDelaunay())
+					{
+						flat = (Face *)f->f[0];
+						side = FindFlatSide(flat, reach);
+					}
+					if (side >= 0 && bends < max_bends)
+					{
+						bends++;
+						todo.push_back(e);
+						BendToApex(flat, side, fixed);
+						BendToVertices(fixed, bends, max_bends);
+						continue;
+					}
+
+					// vertex both edges are led through
+					const Vert *via = 0;
+					if (IsOnEdge(c, va, vb, reach))
+						via = c;
+					else if (IsOnEdge(vb, c, d, reach))
+						via = vb;
+					else if (IsOnEdge(va, c, d, reach))
+						via = va;
+
+					if (!via && added < max_points)
+					{
+						if (2 * unique_points - 2 > max_faces || inp_verts + added_points >= max_verts)
+						{
+							const ptrdiff_t at = f - face_alloc;
+							if (!GrowStorage(std::min((I)(max_points - added), (I)(unique_points / 8 + 16))))
+							{
+								failed = true;
+								break;
+							}
+							f = face_alloc + at;
+							c = vert_alloc + ic;
+							d = vert_alloc + id;
+						}
+
+						const T t = std::min(sc, sd) / (sc + sd);
+						Vert p;
+						p.x = c->x + t * (d->x - c->x);
+						p.y = c->y + t * (d->y - c->y);
+
+						if (SplitFixedEdge(cav, f, 0, p, reach, via))
+						{
+							added++;
+							max_bends += 16;
+							todo.push_back(std::make_pair(e.second, (I)(unique_points - 1)));
+							todo.push_back(std::make_pair(e.first, (I)(unique_points - 1)));
+							continue;
+						}
+					}
+
+					if (via && bends < max_bends)
+					{
+						bends++;
+						const I at = (I)(via - vert_alloc);
+						todo.push_back(std::make_pair(e.second, at));
+						todo.push_back(std::make_pair(e.first, at));
+						if (at != ic && at != id)
+						{
+							BendFixedEdge(f, 0, at, todo);
+						}
+						continue;
+					}
+
+					// breaks the fixed edge
+					ReleaseEdge(f, 0);
+					unfixed++;
+					todo.push_back(e);
+				}
+			}
+		}
+		catch (std::bad_alloc &)
+		{
+			failed = true;
+		}
+
+		ListFaces();
+
+		if (errlog_proc)
+		{
+			if (failed)
+				errlog_proc(errlog_file, "\n[ERR] Not enough memory, shop for some more RAM. See you!\n");
+			else
+				errlog_proc(errlog_file, "\r[100] constraining (%lld ms)\n", (uSec() - time0) / 1000);
+			if (unfixed)
+				errlog_proc(errlog_file, "[WRN] %d crossing edges detected - unfixed\n", unfixed);
+		}
+
+		if (unresolved)
+			*unresolved = (I)std::min((int64_t)unfixed, (int64_t)std::numeric_limits<I>::max());
+		if (failed)
+			return -1;
+		return added;
 	}
 
 	virtual I FloodFill(bool invert, const typename IDelaBella2<T, I>::Simplex **exterior, int depth)
