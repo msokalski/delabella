@@ -2628,9 +2628,9 @@ struct CDelaBella2 : IDelaBella2<T, I>
 					// having exactly 2 poly boundary edges, exactly 1 inner edge
 
 					int inner_edges =
-						(f->f[0]->index == p) +
-						(f->f[1]->index == p) +
-						(f->f[2]->index == p);
+						(f->f[0]->IsDelaunay() && f->f[0]->index == p) +
+						(f->f[1]->IsDelaunay() && f->f[1]->index == p) +
+						(f->f[2]->IsDelaunay() && f->f[2]->index == p);
 
 					if (inner_edges == 1)
 						first = f;
@@ -2653,7 +2653,7 @@ struct CDelaBella2 : IDelaBella2<T, I>
 			bool step_on = false; // is current vertex inserted
 
 			Iter it;
-			f->StartIterator(&it, f->f[0]->index == p ? 2 : f->f[1]->index == p ? 0
+			f->StartIterator(&it, (f->f[0]->IsDelaunay() && f->f[0]->index == p) ? 2 : (f->f[1]->IsDelaunay() && f->f[1]->index == p) ? 0
 																				: 1);
 
 			int dbg = 0;
@@ -2710,7 +2710,7 @@ struct CDelaBella2 : IDelaBella2<T, I>
 				}
 
 				static const int next_probe[] = {1, 2, 0};
-				if (f->f[next_probe[it.around]]->index != p)
+				if (!f->f[next_probe[it.around]]->IsDelaunay() || f->f[next_probe[it.around]]->index != p)
 				{
 					// step on other leg:
 					// and restart iterator

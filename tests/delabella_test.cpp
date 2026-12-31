@@ -354,12 +354,66 @@ static void TestVoronoi()
 }
 
 template <typename T, typename I>
+static void TestPolygonize()
+{
+	const char* test = "Polygonize";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	// few places, so many points are on common circles
+	for (int i = 0; i < 300; i++)
+	{
+		Input<T, I> in;
+		in.Random(20, i, 5);
+		for (size_t j = 0; j < in.xy.size(); j++)
+			in.xy[j] = std::floor(5 * in.xy[j] + (T)0.5);
+		const I faces = in.Triangulate(idb) / 3;
+		if (faces <= 0)
+			continue;
+
+		const I polys = idb->Polygonize();
+		Check(polys > 0 && polys <= faces && idb->GetNumPolygons() == polys, test, "wrong number of polygons");
+
+		I num = 0;
+		const typename IDelaBella2<T, I>::Simplex* f = idb->GetFirstDelaunaySimplex();
+		for (; f && num <= faces; f = f->next, num++)
+		{
+			Check(f->IsDelaunay(), test, "hull face is listed");
+			Check(f->index >= 0 && f->index < polys, test, "wrong index");
+		}
+		Check(num == faces, test, "wrong number of triangles");
+
+		// v[0], v[1], v[2] of the first face and v[0] of others go around the polygon
+		f = idb->GetFirstDelaunaySimplex();
+		while (f)
+		{
+			std::vector<const typename IDelaBella2<T, I>::Vertex*> v;
+			for (int j = 0; j < 3; j++)
+				v.push_back(f->v[j]);
+			const I poly = f->index;
+			for (f = f->next; f && f->index == poly; f = f->next)
+				v.push_back(f->v[0]);
+
+			bool convex = true;
+			for (size_t j = 0; j < v.size(); j++)
+			{
+				if (Area(v[j], v[(j + 1) % v.size()], v[(j + 2) % v.size()]) <= 0)
+					convex = false;
+			}
+			Check(convex, test, "vertices of a polygon are in a wrong order");
+		}
+	}
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
 static void TestAll()
 {
 	TestTriangulate<T, I>();
 	TestConstrain<T, I>();
 	TestCircle<T, I>();
 	TestVoronoi<T, I>();
+	TestPolygonize<T, I>();
 }
 
 int main()
