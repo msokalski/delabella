@@ -37,6 +37,14 @@
 #ifndef _PREDICATES_H_INCLUDED
 #define _PREDICATES_H_INCLUDED
 
+//rounding errors are lost if the compiler fuses multiplications with additions on its own
+//applies to the rest of the file which includes this one
+#if defined(__clang__)
+	#pragma STDC FP_CONTRACT OFF
+#elif defined(_MSC_VER)
+	#pragma fp_contract (off)
+#endif
+
 //@reference: https://www.cs.cmu.edu/~quake/robust.html
 
 namespace  predicates {

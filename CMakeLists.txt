@@ -10,6 +10,16 @@ target_include_directories(${PROJECT_NAME} PUBLIC ${PROJECT_SOURCE_DIR})
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_14)
 
+# predicates are exact only if operations are done as written
+if (MSVC)
+    set(DELABELLA_EXACT /fp:precise)
+elseif (CMAKE_CXX_COMPILER_ID STREQUAL "Intel")
+    set(DELABELLA_EXACT -fp-model precise -no-fma)
+elseif (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+    set(DELABELLA_EXACT -fno-fast-math -ffp-contract=off)
+endif()
+target_compile_options(${PROJECT_NAME} PRIVATE ${DELABELLA_EXACT})
+
 set_target_properties(${PROJECT_NAME} PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR})
