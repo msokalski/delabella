@@ -1637,6 +1637,513 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		return false;
 	}
 
+	// private:
+	void ConstrainEdge(Vert *va, Vert *vc, int &unfixed)
+	{
+		do
+		{
+			// 1. Make list of offenders
+			Face **tail = 0;
+			Vert *restart = 0;
+			Face *list = FindConstraintOffenders(va, vc, &tail, &restart);
+
+			if (!list)
+			{
+				if (restart)
+				{
+					// if (classify)
+					{
+						Face *nf[2];
+						int op[2];
+
+#ifdef DELABELLA_AUTOTEST
+						assert(FindEdgeFaces(va, restart, nf, op));
+#else
+						FindEdgeFaces(va, restart, nf, op);
+#endif
+
+						nf[0]->ToggleEdgeFixed(op[0]);
+						nf[1]->ToggleEdgeFixed(op[1]);
+					}
+
+					va = restart;
+					continue;
+				}
+
+				// if (classify)
+				{
+					Face *nf[2];
+					int op[2];
+
+#ifdef DELABELLA_AUTOTEST
+					assert(FindEdgeFaces(va, vc, nf, op));
+#else
+					FindEdgeFaces(va, vc, nf, op);
+#endif
+
+					nf[0]->ToggleEdgeFixed(op[0]);
+					nf[1]->ToggleEdgeFixed(op[1]);
+				}
+			}
+
+			Face *flipped = 0;
+
+			Vert *vb = restart ? restart : vc;
+
+			// will we relink'em back to dela and replace indexes?
+
+			// 2. Repeatedly until there are no offenders on the list
+			// - remove first edge from the list of offenders
+			// - if it forms concave quad diagonal, push it back to the list of offenders
+			// - otherwise do flip then:
+			//   - if flipped diagonal still intersects ab, push it back to the list of offenders
+			//   - otherwise push it to the list of flipped edges
+			while (list)
+			{
+				const int a = 0, b = 1, c = 2;
+
+				Face *N = list;
+				list = (Face *)N->next;
+				N->next = 0;
+
+				Vert *v0 = (Vert *)(N->v[b]);
+				Vert *v1 = (Vert *)(N->v[c]);
+
+				Face *F = (Face *)(N->f[a]);
+				int d, e, f;
+
+				if (F->f[0] == N)
+				{
+					d = 0;
+					e = 1;
+					f = 2;
+				}
+				else if (F->f[1] == N)
+				{
+					d = 1;
+					e = 2;
+					f = 0;
+				}
+				else
+				{
+					d = 2;
+					e = 0;
+					f = 1;
+				}
+
+				Vert *v = (Vert *)N->v[0]; // may be not same as global va (if we have had a skip)
+				Vert *vr = (Vert *)(F->v[d]);
+
+				// is v,v0,vr,v1 a convex quad?
+				T v0r = predicates::adaptive::orient2d(v->x, v->y, v0->x, v0->y, vr->x, vr->y);
+				T v1r = predicates::adaptive::orient2d(v->x, v->y, v1->x, v1->y, vr->x, vr->y);
+
+				if (v0r >= 0 || v1r <= 0)
+				{
+					// CONCAVE CUNT!
+					*tail = N;
+					tail = (Face **)&N->next;
+					continue;
+				}
+
+#ifdef DELABELLA_AUTOTEST
+				assert(v0r < 0 && v1r > 0);
+#endif
+
+				// if (classify)
+				{
+					if (N->IsEdgeFixed(a))
+					{
+						unfixed++;
+#ifdef DELABELLA_AUTOTEST
+						assert(F->IsEdgeFixed(d));
+					}
+					else
+					{
+						assert(!F->IsEdgeFixed(d));
+#endif
+					}
+				}
+
+				// it's convex, xa already checked
+				// if (l_a0r < r_a0r && l_a1r > r_a1r)
+				{
+					if (f == 0)
+					{
+						/*           *                             *
+							   va*  / \                      va*  / \
+								  \/   \                        \/   \
+								  /\ O  \                       /\ O  \
+							   v /  \    \v0                 v /  \    \v0
+								*----\----*---------*	      *----\----*---------*
+							   / \a   \ b/f\      q/	     / \'-,c\   a\      q/
+							  /   \  N \/   \  Q  /   -->   /   \f '-, N  \  Q  /
+							 /  P  \   /\ F  \   /		   /  P  \  F '-, b\   /
+							/p      \c/e \   d\ /		  /p      \e   \d'-,\ /
+						   *---------*----+----*		 *---------*----\----*
+									v1     \     vr		           v1    \    vr
+											*vb                           *vb
+						*/
+
+						Face *O = (Face *)N->f[c];
+						Face *P = (Face *)(N->f[b]);
+						Face *Q = (Face *)(F->f[e]);
+
+						// bad if O==P
+						// int p = P->f[0] == N ? 0 : P->f[1] == N ? 1 : 2;
+						// we have to look for Nac edge
+						int p = P->v[0] == v ? 2 : P->v[1] == v ? 0 : 1;
+
+						// int q = Q->f[0] == F ? 0 : Q->f[1] == F ? 1 : 2;
+						// look for Fdf edge
+						int q = Q->v[0] == vr ? 2 : Q->v[1] == vr ? 0 : 1;
+
+						// do flip
+						N->v[a] = v0;
+						N->v[b] = vr;
+						N->v[c] = v;
+						N->f[a] = F;
+						N->f[b] = O;
+						N->f[c] = Q;
+						F->v[f] = v; // from v0
+						F->f[d] = P; // from N
+						F->f[e] = N; // from Q
+						P->f[p] = F; // from N
+						Q->f[q] = N; // from F
+
+						v0->sew = N;
+						v1->sew = F;
+
+						// if (classify)
+						{
+							// TRANSFER bits:
+							// N->b -> F->d
+							// N->c -> N->b
+							// F->e -> N->c
+
+							F->SetEdgeBits(d, N->GetEdgeBits(b));
+							N->SetEdgeBits(b, N->GetEdgeBits(c));
+							N->SetEdgeBits(c, F->GetEdgeBits(e));
+
+							if (v == va && vr == vb)
+							{
+								// set N->a & F->e
+								N->SetEdgeBits(a, 0b00001001);
+								F->SetEdgeBits(e, 0b00001001);
+							}
+							else
+							{
+								// clear N->a & F->e
+								N->SetEdgeBits(a, 0);
+								F->SetEdgeBits(e, 0);
+							}
+						}
+					}
+					else // e==0, (or d==0 but we don't care about it)
+					{
+						/*           *						       *
+									/p\						      /p\
+								   /   \					     /   \
+								  /  P  \					    /  P  \
+							   v /       \ v0                v /       \ v0
+								*---------*          	      *---------*
+							   / \a  N  b/f\         	     / \'-,e    f\
+						 va*__/___\_____/___\__*vb --> va*__/___\b '-, F__\__*vb
+							 /     \   /  F  \             /     \  N '-, d\
+							/   O   \c/e     d\  		  /   O   \a    c'-,\
+						   *---------*---------*		 *---------*---------*
+								   v1 \       / vr		         v1 \       / vr
+									   \  Q  /                       \  Q  /
+										\   /						  \   /
+										 \q/						   \q/
+										  *							    *
+						*/
+
+						Face *O = (Face *)N->f[b];
+
+						Face *P = (Face *)(N->f[c]);
+						Face *Q = (Face *)(F->f[f]);
+						
+						// int p = P->f[0] == N ? 0 : P->f[1] == N ? 1 : 2;
+						// look for Nba edge
+						int p = P->v[0] == v0 ? 2 : P->v[1] == v0 ? 0 : 1;
+
+						//int q = Q->f[0] == F ? 0 : Q->f[1] == F ? 1 : 2;
+						// look for Fed edge
+						int q = Q->v[0] == v1 ? 2 : Q->v[1] == v1 ? 0 : 1;
+
+						// do flip
+						N->v[a] = v1;
+						N->v[b] = v;
+						N->v[c] = vr;
+						N->f[a] = F;
+						N->f[b] = Q;
+						N->f[c] = O;
+						F->v[e] = v; // from v1
+						F->f[d] = P; // from N
+						F->f[f] = N; // from Q
+						P->f[p] = F; // from N
+						Q->f[q] = N; // from F
+
+						v0->sew = F;
+						v1->sew = N;
+
+						// if (classify)
+						{
+							// TRANSFER bits:
+							// N->c -> F->d
+							// N->b -> N->c
+							// F->f -> N->b
+							// F->e -> F->e
+
+							F->SetEdgeBits(d, N->GetEdgeBits(c));
+							N->SetEdgeBits(c, N->GetEdgeBits(b));
+							N->SetEdgeBits(b, F->GetEdgeBits(f));
+
+							if (v == va && vr == vb)
+							{
+								// set N->a & F->f
+								N->SetEdgeBits(a, 0b00001001);
+								F->SetEdgeBits(f, 0b00001001);
+							}
+							else
+							{
+								N->SetEdgeBits(a, 0);
+								F->SetEdgeBits(f, 0);
+							}
+						}
+					}
+
+					// if v and vr are on strongly opposite sides of the edge
+					// push N's edge back to offenders otherwise push to the new edges
+
+					if (va == v || vr == vb)
+					{
+
+						// resolved!
+						N->next = flipped;
+						flipped = N;
+					}
+					else
+					{
+						// check if v and vr are on the same side of a--b
+						T abv = predicates::adaptive::orient2d(va->x, va->y, vb->x, vb->y, v->x, v->y);
+						T abr = predicates::adaptive::orient2d(va->x, va->y, vb->x, vb->y, vr->x, vr->y);
+
+						if (abv >= 0 && abr >= 0 || abv <= 0 && abr <= 0)
+						{
+							// resolved
+							N->next = flipped;
+							flipped = N;
+						}
+						else
+						{
+							// unresolved
+							*tail = N;
+							tail = (Face **)&N->next;
+						}
+					}
+				}
+			}
+
+			// 3. Repeatedly until no flip occurs
+			// for every edge from new edges list,
+			// if 2 triangles sharing the edge violates delaunay criterion
+			// do diagonal flip
+
+			while (1)
+			{
+				bool no_flips = true;
+				Face *N = flipped;
+				while (N)
+				{
+					if (N->v[1] == va && N->v[2] == vb || N->v[1] == vb && N->v[2] == va)
+					{
+						N = (Face *)N->next;
+						continue;
+					}
+
+					const int a = 0, b = 1, c = 2;
+
+					Vert *v0 = (Vert *)(N->v[b]);
+					Vert *v1 = (Vert *)(N->v[c]);
+
+					Face *F = (Face *)(N->f[a]);
+					int d, e, f;
+
+					if (F->f[0] == N)
+					{
+						d = 0;
+						e = 1;
+						f = 2;
+					}
+					else if (F->f[1] == N)
+					{
+						d = 1;
+						e = 2;
+						f = 0;
+					}
+					else
+					{
+						d = 2;
+						e = 0;
+						f = 1;
+					}
+
+					Vert *v = (Vert *)N->v[0];
+					Vert *vr = (Vert *)(F->v[d]);
+
+					// fixed by calling F->cross()
+					// bool np = N->dotP(*vr);
+					// bool fp = F->dotP(*v);
+					// assert(np && fp || !np && !fp);
+
+					// can we check if it was flipped last time?
+					// if ((N->index & 0x40000000) == 0)
+					if (N->dotP(*vr) /* || F->dotP(*v)*/)
+					{
+						// if (classify)
+						{
+							// check if N->a or F->d is marked as fixed
+							// it should not ever happen -- i think
+
+							// ... but if it does happen
+							// remember we've broken fixed edge
+							// then display warning right before we return
+
+							if (N->IsEdgeFixed(a))
+							{
+								printf("IT DOES HAPPEN!\n");
+								unfixed++;
+#ifdef DELABELLA_AUTOTEST
+								assert(F->IsEdgeFixed(d));
+							}
+							else
+							{
+								assert(!F->IsEdgeFixed(d));
+#endif
+							}
+						}
+
+						no_flips = false;
+
+						if (f == 0)
+						{
+							Face *O = (Face *)N->f[c];
+							Face *P = (Face *)(N->f[b]);
+							Face *Q = (Face *)(F->f[e]);
+
+							// bad if O==P
+							// int p = P->f[0] == N ? 0 : P->f[1] == N ? 1 : 2;
+							// we have to look for Nac edge
+							int p = P->v[0] == v ? 2 : P->v[1] == v ? 0 : 1;
+
+							// int q = Q->f[0] == F ? 0 : Q->f[1] == F ? 1 : 2;
+							// look for Fdf edge
+							int q = Q->v[0] == vr ? 2 : Q->v[1] == vr ? 0 : 1;
+
+							// do flip
+							N->v[a] = v0;
+							N->v[b] = vr;
+							N->v[c] = v;
+							N->f[a] = F;
+							N->f[b] = O;
+							N->f[c] = Q;
+							F->v[f] = v; // from v0
+							F->f[d] = P; // from N
+							F->f[e] = N; // from Q
+							P->f[p] = F; // from N
+							Q->f[q] = N; // from F
+
+							v0->sew = N;
+							v1->sew = F;
+
+							// if (classify)
+							{
+								// TRANSFER bits:
+								// N->b -> F->d
+								// N->c -> N->b
+								// F->f -> F->f
+								// F->e -> N->c
+
+								F->SetEdgeBits(d, N->GetEdgeBits(b));
+								N->SetEdgeBits(b, N->GetEdgeBits(c));
+								N->SetEdgeBits(c, F->GetEdgeBits(e));
+
+								// clear N->a & F->e
+								N->SetEdgeBits(a, 0);
+								F->SetEdgeBits(e, 0);
+							}
+						}
+						else
+						{
+							Face *O = (Face *)N->f[b];
+							Face *P = (Face *)(N->f[c]);
+							Face *Q = (Face *)(F->f[f]);
+
+							// int p = P->f[0] == N ? 0 : P->f[1] == N ? 1 : 2;
+							// look for Nba edge
+							int p = P->v[0] == v0 ? 2 : P->v[1] == v0 ? 0 : 1;
+
+							//int q = Q->f[0] == F ? 0 : Q->f[1] == F ? 1 : 2;
+							// look for Fed edge
+							int q = Q->v[0] == v1 ? 2 : Q->v[1] == v1 ? 0 : 1;																		
+
+							// do flip
+							N->v[a] = v1;
+							N->v[b] = v;
+							N->v[c] = vr;
+							N->f[a] = F;
+							N->f[b] = Q;
+							N->f[c] = O;
+							F->v[e] = v; // from v1
+							F->f[d] = P; // from N
+							F->f[f] = N; // from Q
+							P->f[p] = F; // from N
+							Q->f[q] = N; // from F
+
+							v0->sew = F;
+							v1->sew = N;
+
+							// if (classify)
+							{
+								// TRANSFER bits:
+								// N->c -> F->d
+								// N->b -> N->c
+								// F->f -> N->b
+								// F->e -> F->e
+
+								F->SetEdgeBits(d, N->GetEdgeBits(c));
+								N->SetEdgeBits(c, N->GetEdgeBits(b));
+								N->SetEdgeBits(b, F->GetEdgeBits(f));
+
+								// clear N->a & F->f
+								N->SetEdgeBits(a, 0);
+								F->SetEdgeBits(f, 0);
+							}
+						}
+
+						// can we un-mark not flipped somehow?
+						// N->index &= 0x3fffffff;
+						// F->index &= 0x3fffffff;
+					}
+					else
+					{
+						// can we mark it as not flipped somehow?
+						// N->index |= 0x40000000;
+					}
+
+					N = (Face *)N->next;
+				}
+
+				if (no_flips)
+					break;
+			}
+
+			va = restart;
+		} while (va);
+	}
+
 	virtual I ConstrainEdges(I edges, const I *pa, const I *pb, size_t advance_bytes)
 	{
 		if (advance_bytes == 0)
@@ -1680,508 +2187,7 @@ struct CDelaBella2 : IDelaBella2<T, I>
 			if (!vc)
 				continue;
 
-			do
-			{
-				// 1. Make list of offenders
-				Face **tail = 0;
-				Vert *restart = 0;
-				Face *list = FindConstraintOffenders(va, vc, &tail, &restart);
-
-				if (!list)
-				{
-					if (restart)
-					{
-						// if (classify)
-						{
-							Face *nf[2];
-							int op[2];
-
-#ifdef DELABELLA_AUTOTEST
-							assert(FindEdgeFaces(va, restart, nf, op));
-#else
-							FindEdgeFaces(va, restart, nf, op);
-#endif
-
-							nf[0]->ToggleEdgeFixed(op[0]);
-							nf[1]->ToggleEdgeFixed(op[1]);
-						}
-
-						va = restart;
-						continue;
-					}
-
-					// if (classify)
-					{
-						Face *nf[2];
-						int op[2];
-
-#ifdef DELABELLA_AUTOTEST
-						assert(FindEdgeFaces(va, vc, nf, op));
-#else
-						FindEdgeFaces(va, vc, nf, op);
-#endif
-
-						nf[0]->ToggleEdgeFixed(op[0]);
-						nf[1]->ToggleEdgeFixed(op[1]);
-					}
-				}
-
-				Face *flipped = 0;
-
-				Vert *vb = restart ? restart : vc;
-
-				// will we relink'em back to dela and replace indexes?
-
-				// 2. Repeatedly until there are no offenders on the list
-				// - remove first edge from the list of offenders
-				// - if it forms concave quad diagonal, push it back to the list of offenders
-				// - otherwise do flip then:
-				//   - if flipped diagonal still intersects ab, push it back to the list of offenders
-				//   - otherwise push it to the list of flipped edges
-				while (list)
-				{
-					const int a = 0, b = 1, c = 2;
-
-					Face *N = list;
-					list = (Face *)N->next;
-					N->next = 0;
-
-					Vert *v0 = (Vert *)(N->v[b]);
-					Vert *v1 = (Vert *)(N->v[c]);
-
-					Face *F = (Face *)(N->f[a]);
-					int d, e, f;
-
-					if (F->f[0] == N)
-					{
-						d = 0;
-						e = 1;
-						f = 2;
-					}
-					else if (F->f[1] == N)
-					{
-						d = 1;
-						e = 2;
-						f = 0;
-					}
-					else
-					{
-						d = 2;
-						e = 0;
-						f = 1;
-					}
-
-					Vert *v = (Vert *)N->v[0]; // may be not same as global va (if we have had a skip)
-					Vert *vr = (Vert *)(F->v[d]);
-
-					// is v,v0,vr,v1 a convex quad?
-					T v0r = predicates::adaptive::orient2d(v->x, v->y, v0->x, v0->y, vr->x, vr->y);
-					T v1r = predicates::adaptive::orient2d(v->x, v->y, v1->x, v1->y, vr->x, vr->y);
-
-					if (v0r >= 0 || v1r <= 0)
-					{
-						// CONCAVE CUNT!
-						*tail = N;
-						tail = (Face **)&N->next;
-						continue;
-					}
-
-#ifdef DELABELLA_AUTOTEST
-					assert(v0r < 0 && v1r > 0);
-#endif
-
-					// if (classify)
-					{
-						if (N->IsEdgeFixed(a))
-						{
-							unfixed++;
-#ifdef DELABELLA_AUTOTEST
-							assert(F->IsEdgeFixed(d));
-						}
-						else
-						{
-							assert(!F->IsEdgeFixed(d));
-#endif
-						}
-					}
-
-					// it's convex, xa already checked
-					// if (l_a0r < r_a0r && l_a1r > r_a1r)
-					{
-						if (f == 0)
-						{
-							/*           *                             *
-								   va*  / \                      va*  / \
-									  \/   \                        \/   \
-									  /\ O  \                       /\ O  \
-								   v /  \    \v0                 v /  \    \v0
-									*----\----*---------*	      *----\----*---------*
-								   / \a   \ b/f\      q/	     / \'-,c\   a\      q/
-								  /   \  N \/   \  Q  /   -->   /   \f '-, N  \  Q  /
-								 /  P  \   /\ F  \   /		   /  P  \  F '-, b\   /
-								/p      \c/e \   d\ /		  /p      \e   \d'-,\ /
-							   *---------*----+----*		 *---------*----\----*
-										v1     \     vr		           v1    \    vr
-												*vb                           *vb
-							*/
-
-							Face *O = (Face *)N->f[c];
-							Face *P = (Face *)(N->f[b]);
-							Face *Q = (Face *)(F->f[e]);
-
-							// bad if O==P
-							// int p = P->f[0] == N ? 0 : P->f[1] == N ? 1 : 2;
-							// we have to look for Nac edge
-							int p = P->v[0] == v ? 2 : P->v[1] == v ? 0 : 1;
-
-							// int q = Q->f[0] == F ? 0 : Q->f[1] == F ? 1 : 2;
-							// look for Fdf edge
-							int q = Q->v[0] == vr ? 2 : Q->v[1] == vr ? 0 : 1;
-
-							// do flip
-							N->v[a] = v0;
-							N->v[b] = vr;
-							N->v[c] = v;
-							N->f[a] = F;
-							N->f[b] = O;
-							N->f[c] = Q;
-							F->v[f] = v; // from v0
-							F->f[d] = P; // from N
-							F->f[e] = N; // from Q
-							P->f[p] = F; // from N
-							Q->f[q] = N; // from F
-
-							v0->sew = N;
-							v1->sew = F;
-
-							// if (classify)
-							{
-								// TRANSFER bits:
-								// N->b -> F->d
-								// N->c -> N->b
-								// F->e -> N->c
-
-								F->SetEdgeBits(d, N->GetEdgeBits(b));
-								N->SetEdgeBits(b, N->GetEdgeBits(c));
-								N->SetEdgeBits(c, F->GetEdgeBits(e));
-
-								if (v == va && vr == vb)
-								{
-									// set N->a & F->e
-									N->SetEdgeBits(a, 0b00001001);
-									F->SetEdgeBits(e, 0b00001001);
-								}
-								else
-								{
-									// clear N->a & F->e
-									N->SetEdgeBits(a, 0);
-									F->SetEdgeBits(e, 0);
-								}
-							}
-						}
-						else // e==0, (or d==0 but we don't care about it)
-						{
-							/*           *						       *
-										/p\						      /p\
-									   /   \					     /   \
-									  /  P  \					    /  P  \
-								   v /       \ v0                v /       \ v0
-									*---------*          	      *---------*
-								   / \a  N  b/f\         	     / \'-,e    f\
-							 va*__/___\_____/___\__*vb --> va*__/___\b '-, F__\__*vb
-								 /     \   /  F  \             /     \  N '-, d\
-								/   O   \c/e     d\  		  /   O   \a    c'-,\
-							   *---------*---------*		 *---------*---------*
-									   v1 \       / vr		         v1 \       / vr
-										   \  Q  /                       \  Q  /
-											\   /						  \   /
-											 \q/						   \q/
-											  *							    *
-							*/
-
-							Face *O = (Face *)N->f[b];
-
-							Face *P = (Face *)(N->f[c]);
-							Face *Q = (Face *)(F->f[f]);
-							
-							// int p = P->f[0] == N ? 0 : P->f[1] == N ? 1 : 2;
-							// look for Nba edge
-							int p = P->v[0] == v0 ? 2 : P->v[1] == v0 ? 0 : 1;
-
-							//int q = Q->f[0] == F ? 0 : Q->f[1] == F ? 1 : 2;
-							// look for Fed edge
-							int q = Q->v[0] == v1 ? 2 : Q->v[1] == v1 ? 0 : 1;
-
-							// do flip
-							N->v[a] = v1;
-							N->v[b] = v;
-							N->v[c] = vr;
-							N->f[a] = F;
-							N->f[b] = Q;
-							N->f[c] = O;
-							F->v[e] = v; // from v1
-							F->f[d] = P; // from N
-							F->f[f] = N; // from Q
-							P->f[p] = F; // from N
-							Q->f[q] = N; // from F
-
-							v0->sew = F;
-							v1->sew = N;
-
-							// if (classify)
-							{
-								// TRANSFER bits:
-								// N->c -> F->d
-								// N->b -> N->c
-								// F->f -> N->b
-								// F->e -> F->e
-
-								F->SetEdgeBits(d, N->GetEdgeBits(c));
-								N->SetEdgeBits(c, N->GetEdgeBits(b));
-								N->SetEdgeBits(b, F->GetEdgeBits(f));
-
-								if (v == va && vr == vb)
-								{
-									// set N->a & F->f
-									N->SetEdgeBits(a, 0b00001001);
-									F->SetEdgeBits(f, 0b00001001);
-								}
-								else
-								{
-									N->SetEdgeBits(a, 0);
-									F->SetEdgeBits(f, 0);
-								}
-							}
-						}
-
-						// if v and vr are on strongly opposite sides of the edge
-						// push N's edge back to offenders otherwise push to the new edges
-
-						if (va == v || vr == vb)
-						{
-
-							// resolved!
-							N->next = flipped;
-							flipped = N;
-						}
-						else
-						{
-							// check if v and vr are on the same side of a--b
-							T abv = predicates::adaptive::orient2d(va->x, va->y, vb->x, vb->y, v->x, v->y);
-							T abr = predicates::adaptive::orient2d(va->x, va->y, vb->x, vb->y, vr->x, vr->y);
-
-							if (abv >= 0 && abr >= 0 || abv <= 0 && abr <= 0)
-							{
-								// resolved
-								N->next = flipped;
-								flipped = N;
-							}
-							else
-							{
-								// unresolved
-								*tail = N;
-								tail = (Face **)&N->next;
-							}
-						}
-					}
-				}
-
-				// 3. Repeatedly until no flip occurs
-				// for every edge from new edges list,
-				// if 2 triangles sharing the edge violates delaunay criterion
-				// do diagonal flip
-
-				while (1)
-				{
-					bool no_flips = true;
-					Face *N = flipped;
-					while (N)
-					{
-						if (N->v[1] == va && N->v[2] == vb || N->v[1] == vb && N->v[2] == va)
-						{
-							N = (Face *)N->next;
-							continue;
-						}
-
-						const int a = 0, b = 1, c = 2;
-
-						Vert *v0 = (Vert *)(N->v[b]);
-						Vert *v1 = (Vert *)(N->v[c]);
-
-						Face *F = (Face *)(N->f[a]);
-						int d, e, f;
-
-						if (F->f[0] == N)
-						{
-							d = 0;
-							e = 1;
-							f = 2;
-						}
-						else if (F->f[1] == N)
-						{
-							d = 1;
-							e = 2;
-							f = 0;
-						}
-						else
-						{
-							d = 2;
-							e = 0;
-							f = 1;
-						}
-
-						Vert *v = (Vert *)N->v[0];
-						Vert *vr = (Vert *)(F->v[d]);
-
-						// fixed by calling F->cross()
-						// bool np = N->dotP(*vr);
-						// bool fp = F->dotP(*v);
-						// assert(np && fp || !np && !fp);
-
-						// can we check if it was flipped last time?
-						// if ((N->index & 0x40000000) == 0)
-						if (N->dotP(*vr) /* || F->dotP(*v)*/)
-						{
-							// if (classify)
-							{
-								// check if N->a or F->d is marked as fixed
-								// it should not ever happen -- i think
-
-								// ... but if it does happen
-								// remember we've broken fixed edge
-								// then display warning right before we return
-
-								if (N->IsEdgeFixed(a))
-								{
-									printf("IT DOES HAPPEN!\n");
-									unfixed++;
-#ifdef DELABELLA_AUTOTEST
-									assert(F->IsEdgeFixed(d));
-								}
-								else
-								{
-									assert(!F->IsEdgeFixed(d));
-#endif
-								}
-							}
-
-							no_flips = false;
-
-							if (f == 0)
-							{
-								Face *O = (Face *)N->f[c];
-								Face *P = (Face *)(N->f[b]);
-								Face *Q = (Face *)(F->f[e]);
-
-								// bad if O==P
-								// int p = P->f[0] == N ? 0 : P->f[1] == N ? 1 : 2;
-								// we have to look for Nac edge
-								int p = P->v[0] == v ? 2 : P->v[1] == v ? 0 : 1;
-
-								// int q = Q->f[0] == F ? 0 : Q->f[1] == F ? 1 : 2;
-								// look for Fdf edge
-								int q = Q->v[0] == vr ? 2 : Q->v[1] == vr ? 0 : 1;
-
-								// do flip
-								N->v[a] = v0;
-								N->v[b] = vr;
-								N->v[c] = v;
-								N->f[a] = F;
-								N->f[b] = O;
-								N->f[c] = Q;
-								F->v[f] = v; // from v0
-								F->f[d] = P; // from N
-								F->f[e] = N; // from Q
-								P->f[p] = F; // from N
-								Q->f[q] = N; // from F
-
-								v0->sew = N;
-								v1->sew = F;
-
-								// if (classify)
-								{
-									// TRANSFER bits:
-									// N->b -> F->d
-									// N->c -> N->b
-									// F->f -> F->f
-									// F->e -> N->c
-
-									F->SetEdgeBits(d, N->GetEdgeBits(b));
-									N->SetEdgeBits(b, N->GetEdgeBits(c));
-									N->SetEdgeBits(c, F->GetEdgeBits(e));
-
-									// clear N->a & F->e
-									N->SetEdgeBits(a, 0);
-									F->SetEdgeBits(e, 0);
-								}
-							}
-							else
-							{
-								Face *O = (Face *)N->f[b];
-								Face *P = (Face *)(N->f[c]);
-								Face *Q = (Face *)(F->f[f]);
-
-								// int p = P->f[0] == N ? 0 : P->f[1] == N ? 1 : 2;
-								// look for Nba edge
-								int p = P->v[0] == v0 ? 2 : P->v[1] == v0 ? 0 : 1;
-
-								//int q = Q->f[0] == F ? 0 : Q->f[1] == F ? 1 : 2;
-								// look for Fed edge
-								int q = Q->v[0] == v1 ? 2 : Q->v[1] == v1 ? 0 : 1;																		
-
-								// do flip
-								N->v[a] = v1;
-								N->v[b] = v;
-								N->v[c] = vr;
-								N->f[a] = F;
-								N->f[b] = Q;
-								N->f[c] = O;
-								F->v[e] = v; // from v1
-								F->f[d] = P; // from N
-								F->f[f] = N; // from Q
-								P->f[p] = F; // from N
-								Q->f[q] = N; // from F
-
-								v0->sew = F;
-								v1->sew = N;
-
-								// if (classify)
-								{
-									// TRANSFER bits:
-									// N->c -> F->d
-									// N->b -> N->c
-									// F->f -> N->b
-									// F->e -> F->e
-
-									F->SetEdgeBits(d, N->GetEdgeBits(c));
-									N->SetEdgeBits(c, N->GetEdgeBits(b));
-									N->SetEdgeBits(b, F->GetEdgeBits(f));
-
-									// clear N->a & F->f
-									N->SetEdgeBits(a, 0);
-									F->SetEdgeBits(f, 0);
-								}
-							}
-
-							// can we un-mark not flipped somehow?
-							// N->index &= 0x3fffffff;
-							// F->index &= 0x3fffffff;
-						}
-						else
-						{
-							// can we mark it as not flipped somehow?
-							// N->index |= 0x40000000;
-						}
-
-						N = (Face *)N->next;
-					}
-
-					if (no_flips)
-						break;
-				}
-
-				va = restart;
-			} while (va);
+			ConstrainEdge(va, vc, unfixed);
 		}
 
 		// clean up the mess we've made with dela faces list !!!
