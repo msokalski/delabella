@@ -34,3 +34,12 @@ install(FILES ${PROJECT_SOURCE_DIR}/delabella.h DESTINATION ${CMAKE_INSTALL_INCL
 install(TARGETS ${PROJECT_NAME}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+
+option(DELABELLA_BUILD_TESTS "Build the test program" OFF)
+
+if (DELABELLA_BUILD_TESTS)
+    enable_testing()
+    add_executable(delabella_test ${PROJECT_SOURCE_DIR}/tests/delabella_test.cpp)
+    target_link_libraries(delabella_test PRIVATE ${PROJECT_NAME})
+    add_test(NAME delabella_test COMMAND delabella_test)
+endif()

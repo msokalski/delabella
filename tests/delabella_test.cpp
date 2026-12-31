@@ -1,0 +1,324 @@
+/*
+DELABELLA - Delaunay triangulation library
+Copyright (C) 2018-2022 GUMIX - Marcin Sokalski
+*/
+
+// returns 0 if all tests have passed, otherwise says what went wrong
+
+#include "../delabella.h" // goes first, must not depend on other headers
+
+#include <cmath>
+#include <cstdio>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
+#include <vector>
+
+static int errors = 0;
+
+static void Check(bool ok, const char* test, const char* what)
+{
+	if (!ok)
+	{
+		printf("[ERR] %s: %s\n", test, what);
+		errors++;
+	}
+}
+
+// input of a test, points and constraint edges
+template <typename T, typename I>
+struct Input
+{
+	std::vector<T> xy;
+	std::vector<I> ab;
+
+	void Point(double x, double y)
+	{
+		xy.push_back((T)x);
+		xy.push_back((T)y);
+	}
+
+	void Edge(int a, int b)
+	{
+		ab.push_back((I)a);
+		ab.push_back((I)b);
+	}
+
+	I NumPoints() const
+	{
+		return (I)(xy.size() / 2);
+	}
+
+	I NumEdges() const
+	{
+		return (I)(ab.size() / 2);
+	}
+
+	// closed outline of a rectangle, every side is divided into <div> edges
+	void Rect(double x0, double y0, double x1, double y1, int div)
+	{
+		const double x[4] = {x0, x1, x1, x0};
+		const double y[4] = {y0, y0, y1, y1};
+		const int first = (int)NumPoints();
+		const int num = 4 * div;
+
+		for (int i = 0; i < num; i++)
+		{
+			const int s = i / div;
+			const int e = (s + 1) % 4;
+			const double t = (double)(i % div) / div;
+			Point(x[s] + t * (x[e] - x[s]), y[s] + t * (y[e] - y[s]));
+			Edge(first + i, first + (i + 1) % num);
+		}
+	}
+
+	// random multiples of 1/<div> between 0 and 1, same on all platforms
+	void Random(int num, uint64_t seed, int div = 10007)
+	{
+		for (int i = 0; i < num; i++)
+		{
+			double xy[2];
+			for (int j = 0; j < 2; j++)
+			{
+				seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+				xy[j] = (double)((seed >> 33) % (uint64_t)div) / div;
+			}
+			Point(xy[0], xy[1]);
+		}
+	}
+
+	I Triangulate(IDelaBella2<T, I>* idb) const
+	{
+		return idb->Triangulate(NumPoints(), &xy[0], &xy[1], 2 * sizeof(T));
+	}
+
+	I Constrain(IDelaBella2<T, I>* idb) const
+	{
+		return idb->ConstrainEdges(NumEdges(), &ab[0], &ab[1], 2 * sizeof(I));
+	}
+};
+
+template <typename V>
+static double Dist(const V* a, const V* b)
+{
+	const double dx = (double)b->x - (double)a->x;
+	const double dy = (double)b->y - (double)a->y;
+	return std::sqrt(dx * dx + dy * dy);
+}
+
+// positive for clockwise order
+template <typename V>
+static double Area(const V* a, const V* b, const V* c)
+{
+	const double abx = (double)b->x - (double)a->x;
+	const double aby = (double)b->y - (double)a->y;
+	const double acx = (double)c->x - (double)a->x;
+	const double acy = (double)c->y - (double)a->y;
+	return (aby * acx - abx * acy) / 2;
+}
+
+template <typename F>
+static double Area(const F* f)
+{
+	return Area(f->v[0], f->v[1], f->v[2]);
+}
+
+// angle at c in degrees
+template <typename V>
+static double Angle(const V* a, const V* b, const V* c)
+{
+	const double ax = (double)a->x - (double)c->x;
+	const double ay = (double)a->y - (double)c->y;
+	const double bx = (double)b->x - (double)c->x;
+	const double by = (double)b->y - (double)c->y;
+	return std::atan2(std::fabs(ax * by - ay * bx), ax * bx + ay * by) * 180 / 3.14159265358979323846;
+}
+
+template <typename F>
+static double SmallestAngle(const F* f)
+{
+	double smallest = 180;
+	for (int i = 0; i < 3; i++)
+	{
+		const double a = Angle(f->v[(i + 1) % 3], f->v[(i + 2) % 3], f->v[i]);
+		if (a < smallest)
+			smallest = a;
+	}
+	return smallest;
+}
+
+template <typename T, typename I>
+static double InteriorArea(const IDelaBella2<T, I>* idb)
+{
+	double area = 0;
+	const typename IDelaBella2<T, I>::Simplex* f = idb->GetFirstDelaunaySimplex();
+	for (; f; f = f->next)
+	{
+		if (f->IsInterior(0))
+			area += Area(f);
+	}
+	return area;
+}
+
+template <typename T, typename I>
+static I NumFixedEdges(const IDelaBella2<T, I>* idb)
+{
+	I twice = 0;
+	const typename IDelaBella2<T, I>::Simplex* f = idb->GetFirstDelaunaySimplex();
+	for (; f; f = f->next)
+	{
+		for (int i = 0; i < 3; i++)
+		{
+			if (f->IsEdgeFixed(i))
+			{
+				twice++;
+				if (!f->f[i]->IsDelaunay())
+					twice++;
+			}
+		}
+	}
+	return twice / 2;
+}
+
+// checks that lists are complete, neighbors match and all edges are constrained Delaunay
+template <typename T, typename I>
+static void CheckMesh(const IDelaBella2<T, I>* idb, const char* test)
+{
+	typedef typename IDelaBella2<T, I>::Simplex Simplex;
+	typedef typename IDelaBella2<T, I>::Vertex Vertex;
+
+	idb->CheckTopology();
+
+	I faces = 0;
+	bool neighbors = true;
+	bool oriented = true;
+	bool delaunay = true;
+	bool fixed = true;
+
+	for (const Simplex* f = idb->GetFirstDelaunaySimplex(); f; f = f->next)
+	{
+		faces++;
+		// a flat triangle may seem inverted by rounding of its area
+		if (Area(f) < -1e-15)
+			oriented = false;
+
+		for (int i = 0; i < 3; i++)
+		{
+			const Vertex* a = f->v[(i + 1) % 3];
+			const Vertex* b = f->v[(i + 2) % 3];
+			const Simplex* n = f->f[i];
+
+			int back = 0;
+			while (back < 3 && (n->f[back] != f || n->v[(back + 1) % 3] != b || n->v[(back + 2) % 3] != a))
+				back++;
+
+			if (back == 3)
+			{
+				neighbors = false;
+				continue;
+			}
+
+			if (!n->IsDelaunay())
+				continue;
+
+			if (f->IsEdgeFixed(i) != n->IsEdgeFixed(back))
+				fixed = false;
+
+			// opposite angles add up to 180 on a common circle
+			if (!f->IsEdgeFixed(i) && Angle(a, b, f->v[i]) + Angle(a, b, n->v[back]) > 180.01)
+				delaunay = false;
+		}
+	}
+
+	I boundary = 0;
+	const Vertex* v = idb->GetFirstBoundaryVertex();
+	do
+	{
+		boundary++;
+		v = v->next;
+	} while (v != idb->GetFirstBoundaryVertex());
+
+	I internal = 0;
+	for (v = idb->GetFirstInternalVertex(); v; v = v->next)
+		internal++;
+
+	Check(neighbors, test, "neighbors do not match");
+	Check(oriented, test, "inverted triangle");
+	Check(fixed, test, "constraint is set on one side only");
+	Check(delaunay, test, "not constrained Delaunay");
+	Check(faces == idb->GetNumPolygons(), test, "wrong number of triangles");
+	Check(faces * 3 == idb->GetNumOutputIndices(), test, "wrong number of indices");
+	Check(faces == 2 * (boundary + internal) - 2 - boundary, test, "triangles do not add up to vertices");
+	Check(boundary == idb->GetNumBoundaryVerts(), test, "wrong number of boundary vertices");
+	Check(internal == idb->GetNumInternalVerts(), test, "wrong number of internal vertices");
+}
+
+static bool Near(double a, double b, double tolerance)
+{
+	return std::fabs(a - b) <= tolerance;
+}
+
+template <typename T, typename I>
+static void TestTriangulate()
+{
+	const char* test = "Triangulate";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	Input<T, I> in;
+	in.Random(500, 1);
+	Check(in.Triangulate(idb) > 0, test, "failed");
+	CheckMesh(idb, test);
+
+	Input<T, I> line;
+	for (int i = 0; i < 10; i++)
+		line.Point(i, 2 * i);
+	Check(line.Triangulate(idb) < 0, test, "colinear points not detected");
+
+	idb->Destroy();
+}
+
+
+template <typename T, typename I>
+static void TestConstrain()
+{
+	const char* test = "ConstrainEdges";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	// square with a hole
+	Input<T, I> in;
+	in.Rect(0, 0, 4, 4, 1);
+	in.Rect(1, 1, 3, 2, 1);
+	in.Triangulate(idb);
+	in.Constrain(idb);
+	CheckMesh(idb, test);
+	Check(NumFixedEdges(idb) == 8, test, "constraint is missing");
+
+	idb->FloodFill(false);
+	Check(Near(InteriorArea(idb), 14, 1e-5), test, "wrong interior");
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
+static void TestAll()
+{
+	TestTriangulate<T, I>();
+	TestConstrain<T, I>();
+}
+
+int main()
+{
+	TestAll<double, int32_t>();
+	TestAll<float, int32_t>();
+	TestAll<long double, int64_t>();
+	TestAll<double, int16_t>();
+
+	if (errors)
+	{
+		printf("%d errors\n", errors);
+		return 1;
+	}
+
+	printf("all passed\n");
+	return 0;
+}
