@@ -434,39 +434,39 @@ struct CDelaBella2 : IDelaBella2<T, I>
 			}
 			#endif
 
-			#if 0
+			// insert a coarse sample first, then finer ones, each of them in sorted order
+			// otherwise faces may become long and get replaced over and over, if there is much empty space
+			const I step = 16;
+			if (w > 64 * step && points == inp_verts)
 			{
-				// more cracks
-				const int cracks = 1000;
-				if (w > cracks)
+				Vert *sorted = (Vert *)malloc(sizeof(Vert) * (size_t)w);
+				if (sorted) // it is only faster
 				{
-					Vert crack[cracks];
-					for (I c = 0; c < cracks; c++)
+					memcpy(sorted, vert_alloc, sizeof(Vert) * (size_t)w);
+
+					I size = 1;
+					while (size < w / 64 / step)
+						size *= step;
+					size *= step;
+
+					I num = 0;
+					for (I skip = 0; size; skip = size, size /= step)
 					{
-						I d = w - 1 - w * c / cracks;
-						I b = w - 1 - w * (c + 1) / cracks;
-
-						crack[c] = vert_alloc[d];
-						memmove(vert_alloc + b + c + 2, vert_alloc + b + 1, sizeof(Vert)*(d - b - 1));
+						for (I j = 0; j < w; j += size)
+						{
+							if (skip && j % skip == 0)
+								continue; // in one of previous samples
+							vert_alloc[num] = sorted[j];
+							sorted[j].i = num; // new position
+							num++;
+						}
 					}
-					memcpy(vert_alloc, crack, sizeof(Vert)*cracks);
 
-					const I ofs = cracks * (w - 1) / w;
-					for (int i = 0; i < points; i++)
-					{
-						I m = vert_map[i];
-						I c  = ofs - cracks * m / w;
-						I cc = ofs - cracks * (m + 1) / w;
-
-						if (cc < c)
-							vert_map[i] = c;
-						else
-							vert_map[i] += c + 1;
-					}
-					
+					for (I j = 0; j < points; j++)
+						vert_map[j] = sorted[vert_map[j]].i;
+					free(sorted);
 				}
 			}
-			#endif
 
 
 			uint64_t time1 = uSec();
