@@ -980,6 +980,43 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		return points;
 	}
 
+	// private:
+	// goes from faces around p towards q, until a face visible from q is found
+	// returns null if that fails, only possible if coordinates are out of range
+	static Face *WalkToVisible(Face *f, const Vert *p, const Vert &q)
+	{
+		static const int prev[3] = {2, 0, 1};
+		static const int next[3] = {1, 2, 0};
+
+		const Face *first = f;
+		while (!f->signN())
+		{
+			f = f->Next(p);
+			if (f == first)
+				return 0;
+		}
+
+		while (f->dotNP(q))
+		{
+			// q is not inside of this face, or it would be visible
+			int i = 0;
+			while (i < 3 && !(predicates::adaptive::orient2d(f->v[next[i]]->x, f->v[next[i]]->y, f->v[prev[i]]->x, f->v[prev[i]]->y, q.x, q.y) > 0))
+				i++;
+			if (i == 3)
+				return 0;
+
+			f = (Face *)f->f[i];
+			if (!f->signN())
+			{
+				// q is outside of all, and sees at least one of both faces at the boundary edge
+				if (f->dotNP(q))
+					return 0;
+				return f;
+			}
+		}
+		return f;
+	}
+
 	I Triangulate(I *other_faces, uint64_t* sort_stamp, I stop)
 	{
 		I i = 0;
@@ -1029,10 +1066,13 @@ struct CDelaBella2 : IDelaBella2<T, I>
 				f = f->Next(p);
 				if (f == hull)
 				{
-					// printf(".");
-					//  if no visible face can be located at last vertex,
-					//  let's run through all faces (approximately last to first),
-					//  yes this is emergency fallback and should not ever happen.
+					// if no visible face can be located at last vertex, walk to one
+					f = WalkToVisible(hull, p, *q);
+					if (f)
+						break;
+
+					// let's run through all faces (approximately last to first),
+					// yes this is emergency fallback and should not ever happen.
 					f = face_alloc + (intptr_t)2 * i - 4 - 1;
 					while (/*++seeds &&*/ f->dotNP(*q))
 					{
