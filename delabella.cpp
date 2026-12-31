@@ -24,6 +24,8 @@ Copyright (C) 2018-2022 GUMIX - Marcin Sokalski
 #include <algorithm>
 #include <stdint.h>
 #include <string.h>
+#include <new>
+#include <vector>
 #include <ctime>
 
 #include "delabella.h"
@@ -2334,6 +2336,228 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		}
 		*tail = 0;
 		*hull_tail = 0;
+	}
+
+	// private:
+	// face index values used while inserting points, ListFaces() restores the indices
+	enum
+	{
+		IDX_NONE = 0,
+		IDX_CAVITY = -1,
+		IDX_EXCLUDED = -2,
+		IDX_QUEUED = -3
+	};
+
+	struct RimEdge
+	{
+		Face *in;	 // face inside of the cavity
+		int at;		 // its edge
+		Face *out;	 // face on the other side
+		Vert *a, *b; // edge vertices, cavity is to the right of a->b
+		uint8_t bits;
+	};
+
+	// faces to be replaced by the ones around a new vertex
+	struct Cavity
+	{
+		std::vector<Face *> faces;
+		std::vector<Face *> excluded; // must stay, new vertex does not see all of them
+		std::vector<RimEdge> rim;
+		std::vector<Face *> fan; // faces around the last inserted vertex
+	};
+
+	static int NextOf(int i)
+	{
+		if (i == 2)
+			return 0;
+		return i + 1;
+	}
+
+	static int PrevOf(int i)
+	{
+		if (i == 0)
+			return 2;
+		return i - 1;
+	}
+
+	// constraint edge or edge of the hull
+	static bool IsBlocked(const Face *f, int at)
+	{
+		return f->IsEdgeFixed(at) || !f->f[at]->IsDelaunay();
+	}
+
+	// positive if p is on the inner side of the edge opposite to v[at]
+	static T Side(const Face *f, int at, const Vert &p)
+	{
+		const Vert *a = (const Vert *)f->v[NextOf(at)];
+		const Vert *b = (const Vert *)f->v[PrevOf(at)];
+		// vertices are clockwise
+		return -predicates::adaptive::orient2d(a->x, a->y, b->x, b->y, p.x, p.y);
+	}
+
+	void ClearCavity(Cavity &cav)
+	{
+		for (size_t i = 0; i < cav.faces.size(); i++)
+			cav.faces[i]->index = IDX_NONE;
+		for (size_t i = 0; i < cav.excluded.size(); i++)
+			cav.excluded[i]->index = IDX_NONE;
+		cav.faces.clear();
+		cav.excluded.clear();
+	}
+
+	// collects faces to be replaced when p is inserted into f, and the ordered rim around them
+	// nothing is modified but face indices, returns false if p cannot be inserted
+	bool FindCavity(Cavity &cav, Face *f, const Vert &p)
+	{
+		while (1)
+		{
+			for (size_t i = 0; i < cav.faces.size(); i++)
+				cav.faces[i]->index = IDX_NONE;
+			cav.faces.clear();
+
+			f->index = IDX_CAVITY;
+			cav.faces.push_back(f);
+
+			Face *start = 0;
+			int start_at = 0;
+
+			for (size_t i = 0; i < cav.faces.size(); i++)
+			{
+				Face *c = cav.faces[i];
+				for (int j = 0; j < 3; j++)
+				{
+					Face *n = (Face *)c->f[j];
+					if (!IsBlocked(c, j))
+					{
+						if (n->index == IDX_CAVITY)
+							continue;
+						if (n->index != IDX_EXCLUDED && n->dotP(p))
+						{
+							n->index = IDX_CAVITY;
+							cav.faces.push_back(n);
+							continue;
+						}
+					}
+					start = c;
+					start_at = j;
+				}
+			}
+
+			// go around the rim
+			cav.rim.clear();
+			const size_t expected = cav.faces.size() + 2;
+
+			Face *c = start;
+			int at = start_at;
+			Face *offender = 0;
+			do
+			{
+				RimEdge e;
+				e.in = c;
+				e.at = at;
+				e.out = (Face *)c->f[at];
+				e.a = (Vert *)c->v[NextOf(at)];
+				e.b = (Vert *)c->v[PrevOf(at)];
+				e.bits = c->GetEdgeBits(at);
+				cav.rim.push_back(e);
+
+				if (!offender && !(Side(c, at, p) > 0))
+					offender = c;
+
+				if (cav.rim.size() > 3 * cav.faces.size())
+					return false;
+
+				// next edge around b
+				at = NextOf(at);
+				while (!IsBlocked(c, at) && ((Face *)c->f[at])->index == IDX_CAVITY)
+				{
+					Face *n = (Face *)c->f[at];
+					int back = 0;
+					while (n->v[PrevOf(back)] != e.b || n->f[back] != c)
+						back++;
+					c = n;
+					at = NextOf(back);
+				}
+			} while (c != start || at != start_at);
+
+			if (!offender)
+				return cav.rim.size() == expected;
+
+			// p does not see all of the cavity, leave out the hidden face
+			if (offender == f)
+				return false;
+
+			offender->index = IDX_EXCLUDED;
+			cav.excluded.push_back(offender);
+			for (size_t i = 0; i < cav.faces.size(); i++)
+			{
+				if (cav.faces[i] == offender)
+				{
+					cav.faces[i] = cav.faces.back();
+					cav.faces.pop_back();
+					break;
+				}
+			}
+		}
+	}
+
+	// replaces cavity with faces around new vertex, there must be room for it
+	void FillCavity(Cavity &cav, const Vert &p)
+	{
+		// may run out of memory, do it before anything is modified
+		cav.fan.assign(cav.faces.begin(), cav.faces.end());
+		cav.fan.push_back(face_alloc + (2 * (size_t)unique_points - 4));
+		cav.fan.push_back(face_alloc + (2 * (size_t)unique_points - 3));
+
+		Vert *v = vert_alloc + unique_points;
+		v->x = p.x;
+		v->y = p.y;
+		v->i = inp_verts + added_points;
+		v->next = first_internal_vert;
+		first_internal_vert = v;
+		vert_map[v->i] = unique_points;
+
+		const uint8_t land = cav.faces[0]->flags & 0b01000000;
+
+		unique_points++;
+		added_points++;
+		polygons += 2;
+		out_verts += 6;
+
+		const size_t num = cav.rim.size();
+		for (size_t i = 0; i < num; i++)
+		{
+			const RimEdge &e = cav.rim[i];
+			Face *n = cav.fan[i];
+
+			size_t prev = i + num - 1;
+			if (prev >= num)
+				prev -= num;
+			size_t next = i + 1;
+			if (next == num)
+				next = 0;
+
+			n->v[0] = v;
+			n->v[1] = e.a;
+			n->v[2] = e.b;
+			n->f[0] = e.out;
+			n->f[1] = cav.fan[next];
+			n->f[2] = cav.fan[prev];
+			n->next = 0;
+			n->index = IDX_NONE;
+			n->flags = land;
+			n->SetEdgeBits(0, e.bits);
+
+			int back = 0;
+			while (e.out->v[NextOf(back)] != e.b || e.out->v[PrevOf(back)] != e.a)
+				back++;
+			e.out->f[back] = n;
+
+			e.a->sew = n;
+		}
+		v->sew = cav.fan[0];
+
+		cav.faces.clear();
 	}
 
 	virtual I FloodFill(bool invert, const typename IDelaBella2<T, I>::Simplex **exterior, int depth)
