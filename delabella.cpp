@@ -3162,6 +3162,290 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		}
 	};
 
+	// private:
+	// what is asked for by the caller of Refine()
+	struct Limits
+	{
+		T max_area;
+		T cos2_min;	  // squared cosine of the smallest angle allowed
+		T cos2_lens;  // squared cosine of the apex angle at which a point is too close to a constraint edge
+		T off_center; // distance of the off-center from the shortest edge, relative to its length
+		T (*edge_len)(void *user, const typename IDelaBella2<T, I>::Vertex *v);
+		void *user;
+		std::vector<T> vert_area; // largest area wanted around a vertex, 0 = any, negative = not known yet
+	};
+
+	static void SetAngle(Limits &lim, T min_angle)
+	{
+		lim.cos2_min = 1;
+		lim.cos2_lens = 1;
+		lim.off_center = 0;
+
+		if (!(min_angle > 0))
+			return;
+
+		// cannot be met long before that
+		if (min_angle > 45)
+			min_angle = 45;
+
+		const T deg = T(3.14159265358979323846) / 180;
+		const T c = std::cos(min_angle * deg);
+		lim.cos2_min = c * c;
+
+		// a wider lens would keep all points away from long edges
+		const T cl = std::cos(2 * std::min(min_angle, T(30)) * deg);
+		lim.cos2_lens = cl * cl;
+
+		// slightly inside of the place where the apex angle is min_angle, as in Triangle by J. R. Shewchuk
+		lim.off_center = T(0.475) / std::tan(min_angle * deg / 2);
+	}
+
+	T GetVertArea(Limits &lim, const Vert *v) const
+	{
+		const size_t at = (size_t)(v - vert_alloc);
+		if (at >= lim.vert_area.size())
+			lim.vert_area.resize((size_t)max_verts, T(-1));
+
+		if (lim.vert_area[at] < 0)
+		{
+			// sqrt(2) times the area of an equilateral triangle
+			// most faces end up well below the limit, this makes their edges len long on average
+			const T len = lim.edge_len(lim.user, v);
+			T area = T(0.6123724356957945) * len * len;
+			if (!(len > 0) || !(area <= std::numeric_limits<T>::max()))
+				area = 0;
+			lim.vert_area[at] = area;
+		}
+		return lim.vert_area[at];
+	}
+
+	bool IsTooLarge(Limits &lim, const Face *f, T area) const
+	{
+		if (lim.max_area > 0 && area > lim.max_area)
+			return true;
+
+		if (!lim.edge_len)
+			return false;
+
+		T sum = 0;
+		int num = 0;
+		for (int i = 0; i < 3; i++)
+		{
+			const T a = GetVertArea(lim, (const Vert *)f->v[i]);
+			if (a > 0)
+			{
+				sum += a;
+				num++;
+			}
+		}
+		return num > 0 && area * num > sum;
+	}
+
+	// queues face if it is too large or has too small angle
+	void TestFace(Limits &lim, BadQueue &queue, Face *f) const
+	{
+		if (!f->IsDelaunay() || !(f->flags & 0b01000000))
+			return;
+
+		// len[i] is squared length of the edge opposite to v[i]
+		T ex[3], ey[3], len[3];
+		for (int i = 0; i < 3; i++)
+		{
+			const int j = NextOf(i);
+			const int k = NextOf(j);
+			ex[i] = f->v[k]->x - f->v[j]->x;
+			ey[i] = f->v[k]->y - f->v[j]->y;
+			len[i] = ex[i] * ex[i] + ey[i] * ey[i];
+		}
+
+		int s = 0;
+		if (len[1] < len[s])
+			s = 1;
+		if (len[2] < len[s])
+			s = 2;
+
+		const int j = NextOf(s);
+		const int k = NextOf(j);
+
+		// vertices are clockwise
+		const T area = std::abs(ex[0] * ey[1] - ey[0] * ex[1]) / 2;
+		bool bad = IsTooLarge(lim, f, area);
+
+		// circumradius of a well shaped triangle is less than its edges
+		T gap2 = len[s];
+		if (bad)
+			gap2 /= 3;
+
+		if (!bad && lim.cos2_min < 1)
+		{
+			// smallest angle is opposite to the shortest edge
+			const T dot = ex[j] * ex[k] + ey[j] * ey[k];
+			bad = dot * dot > lim.cos2_min * len[j] * len[k];
+		}
+
+		// the shortest edge is almost lost in rounding, do not fill the place with points
+		T reach = 0;
+		for (int i = 0; i < 3; i++)
+			reach = std::max(reach, std::max(std::abs(f->v[i]->x), std::abs(f->v[i]->y)));
+		const T min_gap = 64 * std::numeric_limits<T>::epsilon() * reach;
+
+		if (bad && gap2 > min_gap * min_gap)
+		{
+			BadFace q;
+			q.key = len[s];
+			q.gap2 = gap2;
+			q.face = (I)(f - face_alloc);
+			for (int i = 0; i < 3; i++)
+				q.v[i] = (I)((const Vert *)f->v[i] - vert_alloc);
+			queue.Push(q);
+		}
+	}
+
+	// circumcenter, or the off-center if it is closer to the shortest edge
+	static void PlacePoint(const Limits &lim, const Face *f, Vert &p)
+	{
+		int s = 0;
+		T best = 0;
+		for (int i = 0; i < 3; i++)
+		{
+			const T dx = f->v[PrevOf(i)]->x - f->v[NextOf(i)]->x;
+			const T dy = f->v[PrevOf(i)]->y - f->v[NextOf(i)]->y;
+			const T len = dx * dx + dy * dy;
+			if (i == 0 || len < best)
+			{
+				best = len;
+				s = i;
+			}
+		}
+
+		const Vert *a = (const Vert *)f->v[NextOf(s)];
+		const Vert *b = (const Vert *)f->v[PrevOf(s)];
+		const Vert *c = (const Vert *)f->v[s];
+
+		const T bx = b->x - a->x;
+		const T by = b->y - a->y;
+		const T cx = c->x - a->x;
+		const T cy = c->y - a->y;
+		const T bb = bx * bx + by * by;
+		const T cc = cx * cx + cy * cy;
+
+		const T den = 2 * predicates::adaptive::orient2d(a->x, a->y, b->x, b->y, c->x, c->y);
+
+		T dx = (cy * bb - by * cc) / den;
+		T dy = (bx * cc - cx * bb) / den;
+
+		if (lim.off_center > 0)
+		{
+			// vertices are clockwise, c is on the right of a-b
+			const T ox = bx / 2 + lim.off_center * by;
+			const T oy = by / 2 - lim.off_center * bx;
+			const T oo = ox * ox + oy * oy;
+			if (oo <= std::numeric_limits<T>::max() && !(dx * dx + dy * dy <= oo))
+			{
+				dx = ox;
+				dy = oy;
+			}
+		}
+
+		p.x = a->x + dx;
+		p.y = a->y + dy;
+	}
+
+	// walks straight from the center of f to p, returns 0 if there is a fixed edge on the way
+	Face *WalkTo(Face *f, const Vert &p) const
+	{
+		Vert c;
+		c.x = (f->v[0]->x + f->v[1]->x + f->v[2]->x) / 3;
+		c.y = (f->v[0]->y + f->v[1]->y + f->v[2]->y) / 3;
+
+		int from = -1;
+		I steps = out_verts / 3;
+
+		while (steps-- > 0)
+		{
+			// leave through the edge which is crossed by the line c-p
+			int exit = -1;
+			if (from < 0)
+			{
+				for (int i = 0; i < 3 && exit < 0; i++)
+				{
+					if (Side(f, i, p) < 0)
+					{
+						const Vert *a = (const Vert *)f->v[NextOf(i)];
+						const Vert *b = (const Vert *)f->v[PrevOf(i)];
+						const T sa = predicates::adaptive::orient2d(c.x, c.y, p.x, p.y, a->x, a->y);
+						const T sb = predicates::adaptive::orient2d(c.x, c.y, p.x, p.y, b->x, b->y);
+						if (sa >= 0 && sb <= 0)
+							exit = i;
+					}
+				}
+			}
+			else
+			{
+				const Vert *v = (const Vert *)f->v[from];
+				const T sv = predicates::adaptive::orient2d(c.x, c.y, p.x, p.y, v->x, v->y);
+
+				// vertices are clockwise
+				if (sv > 0)
+					exit = PrevOf(from);
+				else
+					exit = NextOf(from);
+
+				if (Side(f, exit, p) >= 0)
+					exit = -1;
+			}
+
+			if (exit < 0)
+			{
+				for (int i = 0; i < 3; i++)
+				{
+					if (Side(f, i, p) < 0)
+						return 0;
+				}
+				return f;
+			}
+
+			if (IsBlocked(f, exit))
+				return 0;
+
+			Face *g = (Face *)f->f[exit];
+			from = 0;
+			while (g->f[from] != f)
+				from++;
+			f = g;
+		}
+
+		return 0;
+	}
+
+	// checks spacing around p and distance from fixed edges
+	bool IsPlaceable(const Limits &lim, const Cavity &cav, const Vert &p, T gap2) const
+	{
+		// allow for rounding of the point position
+		gap2 *= T(0.999);
+
+		for (size_t i = 0; i < cav.rim.size(); i++)
+		{
+			const RimEdge &e = cav.rim[i];
+			const T ax = e.a->x - p.x;
+			const T ay = e.a->y - p.y;
+			const T aa = ax * ax + ay * ay;
+			if (!(aa >= gap2))
+				return false;
+
+			if (IsBlocked(e.in, e.at))
+			{
+				const T bx = e.b->x - p.x;
+				const T by = e.b->y - p.y;
+				const T bb = bx * bx + by * by;
+				const T dot = ax * bx + ay * by;
+				if (dot < 0 && dot * dot >= lim.cos2_lens * aa * bb)
+					return false;
+			}
+		}
+		return true;
+	}
+
 	virtual I FloodFill(bool invert, const typename IDelaBella2<T, I>::Simplex **exterior, int depth)
 	{
 		if (!first_dela_face)
