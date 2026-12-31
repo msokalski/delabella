@@ -490,9 +490,9 @@ namespace detail {
 
 	template <typename T> const T ExpansionBase<T>::Splitter = static_cast<T>(
 #ifdef _PREDICATES_CXX11_IS_SUPPORTED
-		std::exp2((std::numeric_limits<T>::digits + std::numeric_limits<T>::digits/*%2*/) / 2 + 1)
+		std::exp2(T((std::numeric_limits<T>::digits + std::numeric_limits<T>::digits%2) / 2)) + 1
 #else
-		std::ldexp(T(1), (std::numeric_limits<T>::digits + std::numeric_limits<T>::digits/*%2*/) / 2 + 1)
+		std::ldexp(T(1), (std::numeric_limits<T>::digits + std::numeric_limits<T>::digits%2) / 2) + 1
 #endif
 	);
 }

@@ -300,10 +300,35 @@ static void TestConstrain()
 }
 
 template <typename T, typename I>
+static void TestCircle()
+{
+	const char* test = "circle";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	for (int num = 90; num < 110; num++)
+	{
+		Input<T, I> in;
+		for (int i = 0; i < num; i++)
+		{
+			const double angle = i * 3.14159265358979323846 / 180;
+			in.Point(5 * std::cos(angle), 5 * std::sin(angle));
+			in.Edge(i, (i + 1) % num);
+		}
+		Check(in.Triangulate(idb) > 0, test, "failed");
+		in.Constrain(idb);
+		CheckMesh(idb, test);
+		Check(NumFixedEdges(idb) == num, test, "constraint is missing");
+	}
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
 static void TestAll()
 {
 	TestTriangulate<T, I>();
 	TestConstrain<T, I>();
+	TestCircle<T, I>();
 }
 
 int main()

@@ -8,8 +8,8 @@ Copyright (C) 2018-2022 GUMIX - Marcin Sokalski
 // in case of troubles, allows to see if any assert pops up.
 // define it globally (like with -DDELABELLA_AUTOTEST)
 
-// this is to work around bug in the DekkersProduct()
-// note Splitter constant is also wrong but not used outside DekkersProduct()
+// use fma() even where it is slow, it stays exact whatever the compiler does with other operations
+// math.h of macOS takes that back on x86-64 without FMA instructions, products are split there
 #undef FP_FAST_FMAF
 #define FP_FAST_FMAF
 #undef FP_FAST_FMA
