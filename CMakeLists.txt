@@ -8,6 +8,8 @@ add_library(${PROJECT_NAME} ${PROJECT_SOURCE_DIR}/delabella.cpp)
 
 target_include_directories(${PROJECT_NAME} PUBLIC ${PROJECT_SOURCE_DIR})
 
+target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_14)
+
 set_target_properties(${PROJECT_NAME} PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR})
