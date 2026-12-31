@@ -3599,12 +3599,20 @@ struct CDelaBella2 : IDelaBella2<T, I>
 			Face *t = (Face *)vert->StartIterator(&it);
 			Face *e = t;
 
+			// faces of one polygon follow each other
+			Iter back = it;
+			I last = back.Prev()->index;
+
 			do
 			{
 				I a = t->index;
-				*idx = a;
-				idx = (I *)((char *)idx + advance_bytes);
-				closed++;
+				if (a != last)
+				{
+					*idx = a;
+					idx = (I *)((char *)idx + advance_bytes);
+					closed++;
+				}
+				last = a;
 
 				t = (Face *)it.Next();
 			} while (t != e);
@@ -3648,11 +3656,16 @@ struct CDelaBella2 : IDelaBella2<T, I>
 			}
 
 			// now iterate around, till we're inside the boundary
+			I last = a;
 			while (t->IsDelaunay())
 			{
 				I a = t->index;
-				*idx = a;
-				idx = (I *)((char *)idx + advance_bytes);
+				if (a != last)
+				{
+					*idx = a;
+					idx = (I *)((char *)idx + advance_bytes);
+				}
+				last = a;
 
 				t = (Face *)it.Next();
 			}

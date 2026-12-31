@@ -350,6 +350,18 @@ static void TestVoronoi()
 	Check(ends == idb->GetNumBoundaryVerts() + idb->GetNumInternalVerts(), test, "wrong number of polygons");
 	Check(closed > 0 && closed < num && polys[closed - 1] == (I)~0, test, "wrong number of closed indices");
 
+	// faces of a square grid become squares
+	Input<T, I> grid;
+	for (int i = 0; i < 36; i++)
+		grid.Point(i % 6, i / 6);
+	grid.Triangulate(idb);
+	Check(idb->Polygonize() == 25, test, "25 squares expected");
+	const I few = idb->GenVoronoiDiagramPolys(0);
+	polys.assign(2 * few, -7);
+	Check(idb->GenVoronoiDiagramPolys(&polys[0], 0, &closed) == few, test, "wrong number of indices of squares");
+	Check(polys[few - 1] == (I)~0 && polys[few] == -7, test, "number of indices does not match");
+	Check(closed == 16 * 5 && polys[closed - 1] == (I)~0, test, "closed cells should have 4 corners");
+
 	idb->Destroy();
 }
 
