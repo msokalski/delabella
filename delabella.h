@@ -115,7 +115,8 @@ struct IDelaBella2
 	// num of points passed to last call to Triangulate()
 	virtual I GetNumInputPoints() const = 0;
 
-	// num of indices returned from last call to Triangulate()
+	// num of indices of all triangles, as returned from last call to Triangulate()
+	// and 6 more for every point inserted since then
 	virtual I GetNumOutputIndices() const = 0;
 
 	// num of hull faces (non delaunay triangles)
@@ -207,6 +208,10 @@ struct IDelaBella2
 	virtual I GenVoronoiDiagramPolys(I* indices, size_t advance_bytes=0, I* closed_indices=0) const = 0;
 
 	virtual void CheckTopology() const = 0;
+
+	// number of points inserted since the last call to Triangulate()
+	// they have indices from GetNumInputPoints() up, GetVertexByIndex() accepts them
+	virtual I GetNumAddedPoints() const = 0;
 
 	protected: virtual ~IDelaBella2() = 0; // please use Destroy()
 };

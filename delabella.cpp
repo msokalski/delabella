@@ -82,6 +82,7 @@ struct CDelaBella2 : IDelaBella2<T, I>
 					polygons(0),
 					out_hull_faces(0),
 					unique_points(0),
+					added_points(0),
 					errlog_proc(0),
 					errlog_file(0)
 	{
@@ -331,6 +332,7 @@ struct CDelaBella2 : IDelaBella2<T, I>
 	I out_hull_faces;
 	I out_boundary_verts;
 	I unique_points;
+	I added_points; // inserted after Triangulate(), their indices follow input points
 
 	T trans[2]; // experimental
 
@@ -1337,6 +1339,7 @@ struct CDelaBella2 : IDelaBella2<T, I>
 	bool ReallocVerts(I points)
 	{
 		inp_verts = points;
+		added_points = 0;
 		out_verts = 0;
 		polygons = 0;
 
@@ -2215,6 +2218,122 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		}
 
 		return polygons;
+	}
+
+	// private:
+	// number of points which can be added before indices overflow, see Triangulate()
+	I GetSpareIndices() const
+	{
+		const I most = std::numeric_limits<I>::max() / 7 + 1;
+		const I used = inp_verts + added_points;
+		if (used >= most)
+			return 0;
+		return most - used;
+	}
+
+	// moves vertices and faces to larger arrays
+	bool GrowStorage(I add)
+	{
+		const I old_verts = unique_points;
+		const I old_faces = 2 * unique_points - 4;
+		const I new_verts = inp_verts + added_points + add; // counts duplicates too, same as vert_map
+		const I new_faces = old_faces + 2 * add;
+
+		Vert *va = (Vert *)malloc(sizeof(Vert) * (size_t)new_verts);
+		Face *fa = (Face *)malloc(sizeof(Face) * (size_t)new_faces);
+		I *vm = (I *)malloc(sizeof(I) * (size_t)new_verts);
+
+		if (!va || !fa || !vm)
+		{
+			free(va);
+			free(fa);
+			free(vm);
+			return false;
+		}
+
+		memcpy((void *)va, (const void *)vert_alloc, sizeof(Vert) * (size_t)old_verts);
+		memcpy((void *)fa, (const void *)face_alloc, sizeof(Face) * (size_t)old_faces);
+		memcpy(vm, vert_map, sizeof(I) * (size_t)(inp_verts + added_points));
+
+		for (I i = 0; i < old_verts; i++)
+		{
+			if (va[i].next)
+				va[i].next = va + ((Vert *)va[i].next - vert_alloc);
+			va[i].sew = fa + ((Face *)va[i].sew - face_alloc);
+		}
+
+		for (I i = 0; i < old_faces; i++)
+		{
+			for (int j = 0; j < 3; j++)
+			{
+				fa[i].v[j] = va + ((Vert *)fa[i].v[j] - vert_alloc);
+				fa[i].f[j] = fa + ((Face *)fa[i].f[j] - face_alloc);
+			}
+			if (fa[i].next)
+				fa[i].next = fa + ((Face *)fa[i].next - face_alloc);
+		}
+
+		if (first_boundary_vert)
+			first_boundary_vert = va + (first_boundary_vert - vert_alloc);
+		if (first_internal_vert)
+			first_internal_vert = va + (first_internal_vert - vert_alloc);
+		if (first_dela_face)
+			first_dela_face = fa + (first_dela_face - face_alloc);
+		if (first_hull_face)
+			first_hull_face = fa + (first_hull_face - face_alloc);
+
+		free(vert_alloc);
+		free(face_alloc);
+		free(vert_map);
+
+		vert_alloc = va;
+		face_alloc = fa;
+		vert_map = vm;
+		max_verts = new_verts;
+		max_faces = new_faces;
+
+		return true;
+	}
+
+	// rebuilds face lists and indices, interior faces go first
+	void ListFaces()
+	{
+		first_dela_face = 0;
+		first_hull_face = 0;
+		polygons = out_verts / 3;
+
+		Face **tail = &first_dela_face;
+		Face **hull_tail = &first_hull_face;
+		const I faces = 2 * unique_points - 4;
+		I dela = 0;
+		I hull = 0;
+
+		for (int pass = 0; pass < 2; pass++)
+		{
+			for (I i = 0; i < faces; i++)
+			{
+				Face *f = face_alloc + i;
+				const bool land = (f->flags & 0b01000000) != 0;
+
+				if (!f->IsDelaunay())
+				{
+					if (pass == 0)
+					{
+						*hull_tail = f;
+						hull_tail = (Face **)&f->next;
+						f->index = hull++;
+					}
+				}
+				else if (land == (pass == 0))
+				{
+					*tail = f;
+					tail = (Face **)&f->next;
+					f->index = dela++;
+				}
+			}
+		}
+		*tail = 0;
+		*hull_tail = 0;
 	}
 
 	virtual I FloodFill(bool invert, const typename IDelaBella2<T, I>::Simplex **exterior, int depth)
@@ -3396,7 +3515,7 @@ struct CDelaBella2 : IDelaBella2<T, I>
 
 	virtual const typename IDelaBella2<T, I>::Vertex *GetVertexByIndex(I i) const
 	{
-		if (i < 0 || i >= inp_verts)
+		if (i < 0 || i >= inp_verts + added_points)
 			return 0;
 		return vert_alloc + vert_map[i];
 	}
@@ -3856,6 +3975,11 @@ struct CDelaBella2 : IDelaBella2<T, I>
 			}
 			assert(check == out_hull_faces);
 		}
+	}
+
+	virtual I GetNumAddedPoints() const
+	{
+		return added_points;
 	}
 };
 

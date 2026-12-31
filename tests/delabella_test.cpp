@@ -484,6 +484,22 @@ static void TestPolygonize()
 }
 
 template <typename T, typename I>
+static void TestAddedPoints()
+{
+	const char* test = "GetNumAddedPoints";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	Input<T, I> in;
+	in.Random(100, 2);
+	in.Triangulate(idb);
+	Check(idb->GetNumAddedPoints() == 0, test, "not 0 after Triangulate");
+	Check(idb->GetVertexByIndex(99) != 0, test, "last point is missing");
+	Check(idb->GetVertexByIndex(100) == 0, test, "index out of range is accepted");
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
 static void TestAll()
 {
 	TestTriangulate<T, I>();
@@ -492,6 +508,7 @@ static void TestAll()
 	TestCircle<T, I>();
 	TestVoronoi<T, I>();
 	TestPolygonize<T, I>();
+	TestAddedPoints<T, I>();
 }
 
 int main()
