@@ -786,6 +786,8 @@ struct CDelaBella2 : IDelaBella2<T, I>
 					max_faces = hull_faces;
 				else
 				{
+					free(vert_sub);
+
 					if (errlog_proc)
 						errlog_proc(errlog_file, "[ERR] Not enough memory, shop for some more RAM. See you!\n");
 					return 0;
@@ -1335,6 +1337,9 @@ struct CDelaBella2 : IDelaBella2<T, I>
 				max_verts = points;
 			else
 			{
+				free(vert_alloc);
+				vert_alloc = 0;
+
 				if (errlog_proc)
 					errlog_proc(errlog_file, "[ERR] Not enough memory, shop for some more RAM. See you!\n");
 				return false;
