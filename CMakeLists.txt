@@ -4,6 +4,10 @@ project(delabella LANGUAGES CXX VERSION 2.0)
 
 include(GNUInstallDirs)
 
+if (NOT DEFINED CMAKE_POSITION_INDEPENDENT_CODE)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
 add_library(${PROJECT_NAME} ${PROJECT_SOURCE_DIR}/delabella.cpp)
 
 target_include_directories(${PROJECT_NAME} PUBLIC ${PROJECT_SOURCE_DIR})
