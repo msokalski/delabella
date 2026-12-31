@@ -324,11 +324,42 @@ static void TestCircle()
 }
 
 template <typename T, typename I>
+static void TestVoronoi()
+{
+	const char* test = "Voronoi";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	Input<T, I> in;
+	in.Random(100, 4);
+	in.Triangulate(idb);
+
+	const I num = idb->GenVoronoiDiagramPolys(0);
+	std::vector<I> polys(num);
+	I closed = 0;
+	Check(idb->GenVoronoiDiagramPolys(&polys[0], 0, &closed) == num, test, "wrong number of indices");
+
+	const I verts = idb->GenVoronoiDiagramVerts(0, 0);
+	I ends = 0;
+	for (I i = 0; i < num; i++)
+	{
+		if (polys[i] == (I)~0)
+			ends++;
+		else
+			Check(polys[i] >= 0 && polys[i] < verts, test, "index out of range");
+	}
+	Check(ends == idb->GetNumBoundaryVerts() + idb->GetNumInternalVerts(), test, "wrong number of polygons");
+	Check(closed > 0 && closed < num && polys[closed - 1] == (I)~0, test, "wrong number of closed indices");
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
 static void TestAll()
 {
 	TestTriangulate<T, I>();
 	TestConstrain<T, I>();
 	TestCircle<T, I>();
+	TestVoronoi<T, I>();
 }
 
 int main()

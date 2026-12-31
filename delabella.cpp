@@ -3673,7 +3673,7 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		assert(((char *)idx - (char *)indices) / advance_bytes == ret);
 #endif
 
-		return verts;
+		return ret;
 	}
 
 	// private:
