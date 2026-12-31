@@ -128,8 +128,8 @@ struct IDelaBella2
 	// num of internal vertices
 	virtual I GetNumInternalVerts() const = 0;
 
-	// when called right after Triangulate() / Constrain() / FloodFill() it returns number of triangles,
-	// but if called after Polygonize() it returns number of polygons
+	// when called right after Triangulate() / ConstrainEdges() / ConstrainAndSplitEdges() / FloodFill() / Refine()
+	// it returns number of triangles, but if called after Polygonize() it returns number of polygons
 	virtual I GetNumPolygons() const = 0;
 
 	virtual const Simplex* GetFirstDelaunaySimplex() const = 0; // valid only if Triangulate() > 0
@@ -226,6 +226,26 @@ struct IDelaBella2
 	// returns number of inserted points, or -1 if there is not enough memory
 	//   some constraints are missing then, start again from Triangulate()
 	virtual I ConstrainAndSplitEdges(I edges, const I* pa, const I* pb, size_t advance_bytes, I* unresolved = 0, I max_points = -1) = 0;
+
+	// inserts points into interior faces to meet all given limits, returns number of inserted points
+	// - all faces are interior after Triangulate(), use FloodFill() to exclude some
+	// - constraint and boundary edges are never split, their length should be close to the size of faces wanted there
+	//   size limits have almost no effect on an outline of a few long edges
+	// - ends for any input, faces which cannot be improved are left as they are
+	//   so are those with edges almost as short as rounding error of coordinates
+	// - polygons are divided back into triangles, call Polygonize() again if needed
+	// <min_angle> smallest angle in degrees, 0 = no limit, 20 suits most inputs
+	//   the closer it gets to 30 the more points are needed, and above that many faces stay worse
+	// <max_area> largest area of a triangle, 0 = no limit
+	// <edge_len> optional function, returns length of edges wanted around given vertex, 0 = no limit there
+	//   it is called at most once for every vertex, results should change gradually from place to place
+	//   lengths are met on average, single edges can be longer or shorter
+	//   it must not call other functions of this object, if it throws an exception points inserted so far are kept
+	// <max_points> limits number of inserted points, negative = no limit
+	//   there is always a limit of about 1/7 of the largest value of I for all points together
+	// every inserted point adds 2 interior faces, vertex and simplex pointers taken before the call are no longer valid
+	// returns -1 if there is not enough memory, triangulation is still valid then
+	virtual I Refine(T min_angle, T max_area = 0, T(*edge_len)(void* user, const Vertex* v) = 0, void* user = 0, I max_points = -1) = 0;
 
 	protected: virtual ~IDelaBella2() = 0; // please use Destroy()
 };

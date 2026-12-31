@@ -3446,6 +3446,127 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		return true;
 	}
 
+	virtual I Refine(T min_angle, T max_area, T (*edge_len)(void *user, const typename IDelaBella2<T, I>::Vertex *v), void *user, I max_points)
+	{
+		if (!first_dela_face)
+			return 0;
+
+		bool few_indices = false;
+		if (max_points < 0 || max_points > GetSpareIndices())
+		{
+			max_points = GetSpareIndices();
+			few_indices = true;
+		}
+
+		uint64_t time0 = uSec();
+
+		if (errlog_proc)
+			errlog_proc(errlog_file, "[...] refining ");
+
+		I added = 0;
+		bool failed = false;
+		try
+		{
+			Limits lim;
+			SetAngle(lim, min_angle);
+			lim.max_area = max_area;
+			lim.edge_len = edge_len;
+			lim.user = user;
+
+			BadQueue queue;
+			Cavity cav;
+
+			I room = 0;
+			const I faces = 2 * unique_points - 4;
+			for (I i = 0; i < faces; i++)
+				face_alloc[i].index = IDX_NONE;
+			for (I i = 0; i < faces; i++)
+				TestFace(lim, queue, face_alloc + i);
+
+			while (1)
+			{
+				BadFace q;
+				if (!queue.Pop(&q))
+				{
+					few_indices = false;
+					break;
+				}
+
+				if (added >= max_points)
+					break;
+
+				if (!room)
+				{
+					room = max_points - added;
+					if (room > unique_points / 2 + 64)
+						room = unique_points / 2 + 64;
+					if (!GrowStorage(room))
+					{
+						failed = true;
+						break;
+					}
+				}
+
+				// may be gone since it was queued
+				Face *f = face_alloc + q.face;
+				if (f->v[0] != vert_alloc + q.v[0] || f->v[1] != vert_alloc + q.v[1] || f->v[2] != vert_alloc + q.v[2])
+					continue;
+
+				Vert p;
+				PlacePoint(lim, f, p);
+
+				Face *at = WalkTo(f, p);
+				bool fits = at != 0;
+				if (fits)
+				{
+					fits = FindCavity(cav, at, p) && f->index == IDX_CAVITY && IsPlaceable(lim, cav, p, q.gap2);
+				}
+
+				if (!fits)
+				{
+					ClearCavity(cav);
+					continue;
+				}
+
+				FillCavity(cav, p);
+				room--;
+				added++;
+				if (errlog_proc && (long long)added % 100000 == 0)
+					errlog_proc(errlog_file, "\r[...] refining, %lld points added ", (long long)added);
+
+				for (size_t i = 0; i < cav.fan.size(); i++)
+					TestFace(lim, queue, cav.fan[i]);
+				ClearCavity(cav);
+			}
+		}
+		catch (std::bad_alloc &)
+		{
+			failed = true;
+		}
+		catch (...)
+		{
+			// comes from edge_len
+			ListFaces();
+			throw;
+		}
+
+		ListFaces();
+
+		if (errlog_proc)
+		{
+			if (failed)
+				errlog_proc(errlog_file, "\n[ERR] Not enough memory, shop for some more RAM. See you!\n");
+			else
+				errlog_proc(errlog_file, "\r[100] refining (%lld ms)\n", (uSec() - time0) / 1000);
+			if (few_indices && !failed)
+				errlog_proc(errlog_file, "[WRN] index type too small for all points needed!\n");
+		}
+
+		if (failed)
+			return -1;
+		return added;
+	}
+
 	virtual I FloodFill(bool invert, const typename IDelaBella2<T, I>::Simplex **exterior, int depth)
 	{
 		if (!first_dela_face)

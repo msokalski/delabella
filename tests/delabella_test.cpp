@@ -973,6 +973,388 @@ static void TestSplitRandom()
 }
 
 template <typename T, typename I>
+static double WorstAngle(const IDelaBella2<T, I>* idb)
+{
+	double worst = 180;
+	const typename IDelaBella2<T, I>::Simplex* f = idb->GetFirstDelaunaySimplex();
+	for (; f; f = f->next)
+	{
+		if (f->IsInterior(0) && SmallestAngle(f) < worst)
+			worst = SmallestAngle(f);
+	}
+	return worst;
+}
+
+template <typename T, typename I>
+static void TestRefineAngle()
+{
+	const char* test = "Refine angle";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	// long strip has only thin triangles at first
+	Input<T, I> in;
+	for (int i = 0; i < 80; i++)
+	{
+		if (i < 32)
+			in.Point(i / 8.0, 0);
+		else if (i < 40)
+			in.Point(4, (i - 32) / 8.0);
+		else if (i < 72)
+			in.Point((72 - i) / 8.0, 1);
+		else
+			in.Point(0, (80 - i) / 8.0);
+		in.Edge(i, (i + 1) % 80);
+	}
+	in.Triangulate(idb);
+	in.Constrain(idb);
+	Check(WorstAngle(idb) < 10, test, "input is too good");
+
+	const I faces = idb->GetNumPolygons();
+	const I num = idb->Refine(20);
+	CheckMesh(idb, test);
+	Check(num > 0 && num == idb->GetNumAddedPoints(), test, "wrong number of points");
+	Check(idb->GetNumPolygons() == faces + 2 * num, test, "wrong number of triangles");
+	Check(WorstAngle(idb) > 19.99, test, "angle is not met");
+	Check(Near(InteriorArea(idb), 4, 1e-5), test, "area has changed");
+	Check(NumFixedEdges(idb) == in.NumEdges(), test, "constraint was split");
+	Check(idb->GetNumBoundaryVerts() == in.NumPoints(), test, "boundary was split");
+
+	const I last = in.NumPoints() + num - 1;
+	Check(idb->GetNumInputPoints() == in.NumPoints(), test, "input points have changed");
+	Check(idb->GetVertexByIndex(last) && idb->GetVertexByIndex(last)->i == last, test, "wrong index of last vertex");
+	Check(!idb->GetVertexByIndex(last + 1), test, "index out of range is accepted");
+
+	// not constrained at all
+	Input<T, I> cloud;
+	cloud.Random(200, 3);
+	cloud.Triangulate(idb);
+	Check(idb->GetNumAddedPoints() == 0, test, "not 0 after Triangulate");
+	const double area = InteriorArea(idb);
+	const I boundary = idb->GetNumBoundaryVerts();
+	const double gap = ShortestEdge(idb);
+	const I few = idb->Refine(20);
+	CheckMesh(idb, test);
+	Check(few > 100 && few < 130, test, "unusual number of points");
+	Check(ShortestEdge(idb) > 0.99 * gap, test, "vertices are too close");
+	Check(Near(InteriorArea(idb), area, 1e-5), test, "area has changed");
+	Check(idb->GetNumBoundaryVerts() == boundary, test, "boundary was split");
+
+	// more than can be met everywhere
+	cloud.Triangulate(idb);
+	const I many = idb->Refine(33);
+	CheckMesh(idb, test);
+	Check(many > 300 && many < 400, test, "unusual number of points");
+	Check(ShortestEdge(idb) > 0.99 * gap, test, "vertices are too close");
+
+	// all points inside are too close to a long edge, they would only make thinner triangles
+	Input<T, I> strip;
+	strip.Rect(0, 0, 8, 1, 1);
+	strip.Triangulate(idb);
+	strip.Constrain(idb);
+	Check(idb->Refine(20) == 0, test, "point is too close to an edge");
+	CheckMesh(idb, test);
+
+	// asking for more must not give up earlier
+	Input<T, I> pair;
+	pair.Rect(0, 0, 1, 1, 1);
+	pair.Point(0.5, 0.5);
+	pair.Point(0.501, 0.5);
+	pair.Triangulate(idb);
+	const I less = idb->Refine(20);
+	pair.Triangulate(idb);
+	Check(less > 10 && idb->Refine(45) > less, test, "too few points for a larger angle");
+	CheckMesh(idb, test);
+
+	// nothing asked for, nothing done
+	cloud.Triangulate(idb);
+	Check(idb->Refine(0) == 0, test, "points inserted without a limit");
+	CheckMesh(idb, test);
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
+static void TestRefineArea()
+{
+	const char* test = "Refine area";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	Input<T, I> in;
+	in.Rect(0, 0, 1, 1, 10);
+	in.Triangulate(idb);
+	in.Constrain(idb);
+	Check(idb->Refine(20, (T)0.01) > 0, test, "no points inserted");
+	CheckMesh(idb, test);
+
+	bool small_enough = true;
+	const typename IDelaBella2<T, I>::Simplex* f = idb->GetFirstDelaunaySimplex();
+	for (; f; f = f->next)
+	{
+		if (Area(f) > 0.010001)
+			small_enough = false;
+	}
+	Check(small_enough, test, "area is not met");
+	Check(WorstAngle(idb) > 19.99, test, "angle is not met");
+
+	// angle too small to matter
+	in.Triangulate(idb);
+	const I plain = idb->Refine(0, (T)0.01);
+	in.Triangulate(idb);
+	Check(plain > 0 && idb->Refine(std::numeric_limits<T>::min(), (T)0.01) == plain, test, "tiny angle changes the result");
+
+	// limited number of points
+	in.Triangulate(idb);
+	Check(idb->Refine(20, (T)0.001, 0, 0, 7) == 7, test, "7 points expected");
+	CheckMesh(idb, test);
+	Check(idb->Refine(20, (T)0.001, 0, 0, 0) == 0, test, "no points expected");
+	Check(idb->Refine(20, (T)0.001, 0, 0, 5) == 5, test, "5 more points expected");
+	CheckMesh(idb, test);
+	Check(idb->GetNumAddedPoints() == 12, test, "12 points expected in total");
+
+	// ends when indices do not fit in I
+	if (sizeof(I) == 2)
+	{
+		Input<T, I> many;
+		many.Random(1000, 6);
+		many.Triangulate(idb);
+		const I most = std::numeric_limits<I>::max() / 7 + 1;
+		Check(idb->Refine(20, (T)0.00005) == most - many.NumPoints(), test, "wrong limit of index type");
+		CheckMesh(idb, test);
+	}
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
+static void TestRefineInterior()
+{
+	const char* test = "Refine interior";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	Input<T, I> in;
+	in.Rect(0, 0, 4, 4, 8);
+	in.Rect(1, 1, 3, 3, 4);
+	in.Triangulate(idb);
+	in.Constrain(idb);
+
+	const I land = idb->FloodFill(false);
+	const I sea = idb->GetNumPolygons() - land;
+	const I num = idb->Refine(20, (T)0.05);
+	CheckMesh(idb, test);
+	Check(num > 0, test, "no points inserted");
+	Check(Near(InteriorArea(idb), 12, 1e-4), test, "interior has changed");
+
+	// interior goes first on the list
+	I interior = 0;
+	I at = 0;
+	const typename IDelaBella2<T, I>::Simplex* f = idb->GetFirstDelaunaySimplex();
+	for (; f; f = f->next, at++)
+	{
+		if (f->IsInterior(0))
+		{
+			Check(at == interior, test, "interior is not listed first");
+			interior++;
+		}
+	}
+	Check(interior == land + 2 * num, test, "wrong number of interior triangles");
+	Check(at - interior == sea, test, "exterior was refined");
+
+	idb->Destroy();
+}
+
+struct Size
+{
+	double near_len; // at origin
+	double grow;	 // per unit of distance from it
+	int calls;
+};
+
+template <typename T, typename I>
+static T EdgeLength(void* user, const typename IDelaBella2<T, I>::Vertex* v)
+{
+	Size* size = (Size*)user;
+	size->calls++;
+	return (T)(size->near_len + size->grow * std::sqrt((double)v->x * v->x + (double)v->y * v->y));
+}
+
+struct Stop
+{
+};
+
+template <typename T, typename I>
+static T StopLength(void* user, const typename IDelaBella2<T, I>::Vertex*)
+{
+	int* calls = (int*)user;
+	if (++*calls == 100)
+		throw Stop();
+	return (T)0.05;
+}
+
+template <typename T, typename I>
+static void TestRefineLength()
+{
+	const char* test = "Refine edge length";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	Size sizes[2] = {{0.1, 0, 0}, {0.02, 0.18, 0}};
+	for (int s = 0; s < 2; s++)
+	{
+		// outline has to match, it is not refined
+		Input<T, I> in;
+		if (s == 0)
+			in.Rect(-1, -1, 1, 1, 20);
+		else
+			in.Rect(-1, -1, 1, 1, 10);
+
+		in.Triangulate(idb);
+		in.Constrain(idb);
+		const I num = idb->Refine(20, 0, EdgeLength<T, I>, &sizes[s]);
+		Check(num > 0, test, "no points inserted");
+		Check(sizes[s].calls == (int)(in.NumPoints() + num), test, "should be called once for every vertex");
+		CheckMesh(idb, test);
+		Check(WorstAngle(idb) > 19.99, test, "angle is not met");
+
+		// edges relative to the length wanted there
+		double sum = 0;
+		int edges = 0;
+		const typename IDelaBella2<T, I>::Simplex* f = idb->GetFirstDelaunaySimplex();
+		for (; f; f = f->next)
+		{
+			for (int i = 0; i < 3; i++)
+			{
+				const typename IDelaBella2<T, I>::Vertex* a = f->v[(i + 1) % 3];
+				const typename IDelaBella2<T, I>::Vertex* b = f->v[(i + 2) % 3];
+				const double wanted = (EdgeLength<T, I>(&sizes[s], a) + EdgeLength<T, I>(&sizes[s], b)) / 2;
+				sum += Dist(a, b) / wanted;
+				edges++;
+			}
+		}
+		Check(Near(sum / edges, 1, 0.05), test, "average length is wrong");
+	}
+
+	// everything done before an exception is kept
+	Input<T, I> in;
+	in.Rect(-1, -1, 1, 1, 10);
+	in.Triangulate(idb);
+	in.Constrain(idb);
+	int calls = 0;
+	bool caught = false;
+	try
+	{
+		idb->Refine(20, 0, StopLength<T, I>, &calls);
+	}
+	catch (Stop&)
+	{
+		caught = true;
+	}
+	Check(caught && idb->GetNumAddedPoints() > 0, test, "exception is lost");
+	CheckMesh(idb, test);
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
+static void TestRefineHard()
+{
+	const char* test = "Refine hard input";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	// constraints meeting at 1 degree, no points can help there
+	Input<T, I> in;
+	in.Point(0, 0);
+	in.Point(1, 0);
+	in.Point(std::cos(0.0174533), std::sin(0.0174533));
+	in.Edge(0, 1);
+	in.Edge(1, 2);
+	in.Edge(2, 0);
+	in.Triangulate(idb);
+	in.Constrain(idb);
+	Check(idb->Refine(30) >= 0, test, "failed");
+	CheckMesh(idb, test);
+
+	// nearly closed gap between constraints
+	Input<T, I> gap;
+	gap.Rect(0, 0, 1, 1, 5);
+	gap.Rect(0.0005, 0.0005, 0.9995, 0.9995, 5);
+	gap.Triangulate(idb);
+	gap.Constrain(idb);
+	Check(idb->Refine(30) >= 0, test, "failed");
+	CheckMesh(idb, test);
+	Check(NumFixedEdges(idb) == gap.NumEdges(), test, "constraint is missing");
+
+	// points which differ only in the last digits, no room for another one between them
+	Input<T, I> twins;
+	twins.Point(1, 1);
+	twins.Point(1 + 8 * (double)std::numeric_limits<T>::epsilon(), 1);
+	twins.Rect(0, 0, 2, 2, 1);
+	twins.Edge(0, 2);
+	twins.Edge(0, 5);
+	twins.Edge(1, 3);
+	twins.Edge(1, 4);
+	twins.Triangulate(idb);
+	twins.Constrain(idb);
+	Check(idb->Refine(30) == 0, test, "points inserted below resolution");
+	CheckMesh(idb, test);
+
+	// other functions still work
+	Input<T, I> more;
+	more.Rect(0, 0, 1, 1, 6);
+	more.Edge(0, 12);
+	more.Triangulate(idb);
+	Check(idb->Refine(20) > 0, test, "no points inserted");
+	more.Constrain(idb);
+	CheckMesh(idb, test);
+	Check(idb->FloodFill(false) > 0, test, "nothing inside");
+	idb->Polygonize();
+	Check(idb->Refine(25, (T)0.005) > 0, test, "no points inserted after Polygonize");
+	CheckMesh(idb, test);
+
+	// one polygon, but all of its triangles count
+	Input<T, I> ring;
+	for (int i = 0; i < 64; i++)
+	{
+		const double angle = i * 3.14159265358979323846 / 32;
+		ring.Point(std::cos(angle), std::sin(angle));
+	}
+	ring.Triangulate(idb);
+	const I num = idb->Refine(20, (T)0.005);
+	ring.Triangulate(idb);
+	idb->Polygonize();
+	Check(num > 0 && idb->Refine(20, (T)0.005) == num, test, "Polygonize changes the result");
+	CheckMesh(idb, test);
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
+static void TestRefineRandom()
+{
+	const char* test = "Refine random";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	for (int i = 0; i < 200; i++)
+	{
+		const int num = 30;
+		Input<T, I> in;
+		in.Random(num, 300 + i);
+		for (int j = 0; j < num; j++)
+			in.Edge(j, (j + 1) % num);
+
+		in.Triangulate(idb);
+		idb->ConstrainAndSplitEdges(in.NumEdges(), &in.ab[0], &in.ab[1], 0);
+		idb->FloodFill(false);
+		const double area = InteriorArea(idb);
+		const I fixed = NumFixedEdges(idb);
+		Check(idb->Refine(28) >= 0, test, "failed");
+		CheckMesh(idb, test);
+		Check(Near(InteriorArea(idb), area, 1e-5), test, "area has changed");
+		Check(NumFixedEdges(idb) == fixed, test, "constraint was changed");
+	}
+
+	idb->Destroy();
+}
+
+template <typename T, typename I>
 static void TestAll()
 {
 	TestTriangulate<T, I>();
@@ -987,6 +1369,12 @@ static void TestAll()
 	TestSplitHard<T, I>();
 	TestSplitReuse<T, I>();
 	TestSplitRandom<T, I>();
+	TestRefineAngle<T, I>();
+	TestRefineArea<T, I>();
+	TestRefineInterior<T, I>();
+	TestRefineLength<T, I>();
+	TestRefineHard<T, I>();
+	TestRefineRandom<T, I>();
 }
 
 int main()
