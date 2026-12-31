@@ -6,6 +6,8 @@ Copyright (C) 2018-2022 GUMIX - Marcin Sokalski
 #ifndef DELABELLA_H
 #define DELABELLA_H
 
+#include <cstddef> // size_t
+
 template<typename T = double, typename I = int>
 struct IDelaBella2
 {
