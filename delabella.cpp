@@ -3078,6 +3078,90 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		return added;
 	}
 
+	// private:
+	struct BadFace
+	{
+		T key;	// shortest edge squared
+		T gap2; // squared distance its point has to keep from others
+		I face; // position in face_alloc
+		I v[3]; // positions of its vertices in vert_alloc
+		size_t next;
+	};
+
+	// faces with shorter edges go first, those within a factor of 2 (of the squared length) in order of arrival
+	struct BadQueue
+	{
+		enum
+		{
+			HALF = 1100 // covers all exponents of double, others share the first and the last list
+		};
+		static const size_t END = ~(size_t)0;
+
+		std::vector<BadFace> pool;
+		size_t head[2 * HALF + 1];
+		size_t tail[2 * HALF + 1];
+		size_t unused;
+		int lowest;
+
+		BadQueue() : unused(END), lowest(2 * HALF + 1)
+		{
+			for (int i = 0; i <= 2 * HALF; i++)
+				head[i] = tail[i] = END;
+		}
+
+		void Push(const BadFace &b)
+		{
+			int slot = 0;
+			if (b.key > 0)
+			{
+				int e = 0;
+				std::frexp(b.key, &e);
+				if (e > HALF)
+					e = HALF;
+				if (e < -HALF)
+					e = -HALF;
+				slot = e + HALF;
+			}
+
+			size_t at = unused;
+			if (at == END)
+			{
+				at = pool.size();
+				pool.push_back(b);
+			}
+			else
+			{
+				unused = pool[at].next;
+				pool[at] = b;
+			}
+			pool[at].next = END;
+
+			if (head[slot] == END)
+				head[slot] = at;
+			else
+				pool[tail[slot]].next = at;
+			tail[slot] = at;
+
+			if (slot < lowest)
+				lowest = slot;
+		}
+
+		bool Pop(BadFace *b)
+		{
+			while (lowest <= 2 * HALF && head[lowest] == END)
+				lowest++;
+			if (lowest > 2 * HALF)
+				return false;
+
+			const size_t at = head[lowest];
+			*b = pool[at];
+			head[lowest] = b->next;
+			pool[at].next = unused;
+			unused = at;
+			return true;
+		}
+	};
+
 	virtual I FloodFill(bool invert, const typename IDelaBella2<T, I>::Simplex **exterior, int depth)
 	{
 		if (!first_dela_face)
