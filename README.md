@@ -171,4 +171,4 @@ Constraint and boundary edges are never split by `Refine()`, so divide long ones
 
 ![Benchmarks](./bench/bar1.svg)
 
-For more tests and informations please see [Benchmarks](./bench/bench.md)
+For more tests and informations, including refinement, please see [Benchmarks](./bench/bench.md)
