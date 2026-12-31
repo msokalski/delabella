@@ -278,6 +278,9 @@ static void TestTriangulate()
 	for (; v; v = v->next, num++)
 		Check(!v->next || std::abs(v->next->i - v->i) == 1, test, "colinear points are not in order");
 	Check(num == 10, test, "colinear point is missing");
+	line.Edge(0, 9);
+	Check(line.Constrain(idb) == 0, test, "constraint without triangles");
+	Check(idb->Polygonize() == 0, test, "polygons without triangles");
 
 	idb->Destroy();
 }

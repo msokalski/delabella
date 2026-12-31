@@ -1597,6 +1597,9 @@ struct CDelaBella2 : IDelaBella2<T, I>
 		if (advance_bytes == 0)
 			advance_bytes = 2 * sizeof(I);
 
+		if (!first_dela_face)
+			return 0;
+
 		int unfixed = 0;
 
 		uint64_t time0 = uSec();
@@ -1619,7 +1622,7 @@ struct CDelaBella2 : IDelaBella2<T, I>
 			I a = *(const I *)((const char *)pa + (intptr_t)con * advance_bytes);
 			I b = *(const I *)((const char *)pb + (intptr_t)con * advance_bytes);
 
-			if (!first_dela_face || a == b)
+			if (a == b)
 				continue;
 
 			// current
@@ -2469,6 +2472,9 @@ struct CDelaBella2 : IDelaBella2<T, I>
 
 	virtual I Polygonize(const typename IDelaBella2<T, I>::Simplex *poly[])
 	{
+		if (!first_dela_face)
+			return 0;
+
 		const I marker = (I)(-1);
 
 		uint64_t time0 = uSec();
