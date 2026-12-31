@@ -1361,6 +1361,7 @@ struct Bench
         erase_super += b.erase_super;
         flood_fill += b.flood_fill;
         polygons += b.polygons;
+        refinement += b.refinement;
     }
 
     void operator /= (int b)
@@ -1371,6 +1372,7 @@ struct Bench
         erase_super /= b;
         flood_fill /= b;
         polygons /= b;
+        refinement /= b;
     }
 
     uint64_t removing_dups;
@@ -1379,7 +1381,11 @@ struct Bench
     uint64_t erase_super;
     uint64_t flood_fill;
     uint64_t polygons;
+    uint64_t refinement;
 };
+
+// smallest angle in the refinement test
+const double bench_angle = 20;
 #endif
 
 #ifndef BENCH
@@ -2711,6 +2717,35 @@ int main(int argc, char* argv[])
 			tri_bench->removing_dups += cdt_bench->removing_dups;
 		#endif
 
+		// refinement of all points in their convex hull (c), without constraint edges
+		// hull edges are not split (YY), same as in delabella
+		// time after removing holes, less the time needed there without refinement
+		// some tests have points too close for it, it crashes or never ends
+		if (strcmp(dist, "gam") && strcmp(dist, "sym") && strcmp(dist, "bar"))
+		{
+			char opts[2][32] = { "Qzc", "" };
+			snprintf(opts[1], sizeof(opts[1]), "Qzcq%gYY", bench_angle);
+
+			uint64_t last[2];
+			int num[2];
+			in.segmentlist = 0;
+			in.numberofsegments = 0;
+			for (int i = 0; i < 2; i++)
+			{
+				struct triangulateio fine = { 0 };
+				triangulate(opts[i], &in, &fine, 0, bt, uSec);
+				last[i] = bt[4];
+				num[i] = fine.numberofpoints;
+				free(fine.pointlist);
+				free(fine.pointattributelist);
+				free(fine.pointmarkerlist);
+				free(fine.trianglelist);
+				free(fine.triangleattributelist);
+			}
+			tri_bench->refinement = last[1] > last[0] ? last[1] - last[0] : 0;
+			printf("TRIANGLE refinement inserted %d points\n", num[1] - num[0]);
+		}
+
         // we trust you
         //if (mid.numberoftriangles != (MyIndex)cdt.triangles.size())
         //    tri_bench->removing_dups = 1000000000;
@@ -3082,6 +3117,14 @@ int main(int argc, char* argv[])
     free(voronoi_idx_buf);
     free(voronoi_vtx_buf);
     #endif
+
+    // refinement of all points in their convex hull, without constraint edges
+    idb->Triangulate(points, &cloud.data()->x, &cloud.data()->y, sizeof(MyPoint));
+    idb_bench->refinement = uSec();
+    MyIndex refined = idb->Refine((MyCoord)bench_angle);
+    idb_bench->refinement = uSec() - idb_bench->refinement;
+    printf("delabella refinement inserted " IDXF " points\n", refined);
+
     idb->Destroy();
     return 0;
 #endif
@@ -3699,6 +3742,12 @@ int main(int argc, char* argv[])
 			f[2](11, accum[2].polygons),
 			f[3](11, accum[3].polygons),
 			f[4](11, accum[4].polygons));
+		fprintf(bench_file, "RF: %s %s %s %s %s\n",
+			f[0](11, accum[0].refinement),
+			f[1](11, accum[1].refinement),
+			f[2](11, accum[2].refinement),
+			f[3](11, accum[3].refinement),
+			f[4](11, accum[4].refinement));
 		fprintf(bench_file, "\n");
 
 		fclose(bench_file);
@@ -3818,6 +3867,12 @@ int main(int argc, char* argv[])
 						f[2](11, accum[2].polygons),
 						f[3](11, accum[3].polygons),
 						f[4](11, accum[4].polygons));
+					fprintf(bench_file, "RF: %s %s %s %s %s\n",
+						f[0](11, accum[0].refinement),
+						f[1](11, accum[1].refinement),
+						f[2](11, accum[2].refinement),
+						f[3](11, accum[3].refinement),
+						f[4](11, accum[4].refinement));
 					fprintf(bench_file, "\n");
 
 					// live view
