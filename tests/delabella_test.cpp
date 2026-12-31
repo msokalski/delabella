@@ -286,6 +286,63 @@ static void TestTriangulate()
 }
 
 
+// points on a smooth curve with nothing inside, order of input must not matter
+template <typename T, typename I>
+static void TestOutline()
+{
+	const char* test = "Triangulate outline";
+	IDelaBella2<T, I>* idb = IDelaBella2<T, I>::Create();
+
+	const int nums[] = {50, 1100, 20000};
+	for (int i = 0; i < 3; i++)
+	{
+		const int num = nums[i];
+		if (num > std::numeric_limits<I>::max() / 7)
+			continue;
+		I faces = 0;
+		for (int order = 0; order < 3; order++)
+		{
+			Input<T, I> in;
+			for (int j = 0; j < num; j++)
+			{
+				// along the curve, backwards, scattered
+				int k = j;
+				if (order == 1)
+					k = num - 1 - j;
+				if (order == 2)
+					k = (int)((long long)j * 7919 % num);
+				const double a = 6.283185307179586 * k / num;
+				const double r = 1 + 0.2 * std::sin(2 * a + 0.5) + 0.1 * std::cos(3 * a) + 0.05 * std::sin(5 * a + 1);
+				in.Point(r * std::cos(a), r * std::sin(a));
+			}
+			// some of them again
+			for (int j = 0; j < num; j += 9)
+				in.Point(in.xy[2 * j], in.xy[2 * j + 1]);
+
+			const I indices = in.Triangulate(idb);
+			CheckMesh(idb, test);
+			Check(indices > 0 && (order == 0 || indices == faces), test, "result depends on order of points");
+			faces = indices;
+
+			bool found = true;
+			for (I j = 0; j < in.NumPoints(); j++)
+			{
+				const typename IDelaBella2<T, I>::Vertex* v = idb->GetVertexByIndex(j);
+				if (!v || v->x != in.xy[2 * j] || v->y != in.xy[2 * j + 1])
+					found = false;
+			}
+			Check(found, test, "wrong vertex for an index");
+
+			// only a part of vertices is inserted, same ones count too
+			const I part = (I)(num / 2 + 3);
+			const I stopped = idb->Triangulate(in.NumPoints(), &in.xy[0], &in.xy[1], 2 * sizeof(T), part);
+			Check(stopped > 0 && idb->GetNumBoundaryVerts() + idb->GetNumInternalVerts() <= part, test, "wrong number of vertices after a stop");
+		}
+	}
+
+	idb->Destroy();
+}
+
 template <typename T, typename I>
 static void TestConstrain()
 {
@@ -431,6 +488,7 @@ static void TestAll()
 {
 	TestTriangulate<T, I>();
 	TestConstrain<T, I>();
+	TestOutline<T, I>();
 	TestCircle<T, I>();
 	TestVoronoi<T, I>();
 	TestPolygonize<T, I>();

@@ -2904,20 +2904,6 @@ struct CDelaBella2 : IDelaBella2<T, I>
 						if (half == bbox[0])
 							half = bbox[1];
 
-						Vert* u = v;
-						T temp = X(v[0]);
-						for (int i = 0; i < n; i++)
-						{
-							T vx = X(v[i]);
-							if (vx >= half)
-							{
-								u = v + i;
-								temp = vx;
-							}
-						}
-
-						half = temp;
-
 						struct
 						{
 							T X(const Vert& v) const
@@ -2938,21 +2924,11 @@ struct CDelaBella2 : IDelaBella2<T, I>
 							}
 							bool operator () (const Vert& v) const
 							{
-								const T vx = X(v);
-								if (vx == t)
-								{
-									if (v.x == u.x)
-										return v.y < u.y;
-									return v.x < u.x;
-								}
-								return vx < t;
-
-								// return X(v) < t;
+								return X(v) < t;
 							}
-							const Vert& u;
 							const T t;
 							const T xx, xy;
-						} p = { *u, half,xx,xy };
+						} p = { half, xx, xy };
 
 						if (bbox[2] == bbox[3] || n == 2)
 						{
@@ -2980,7 +2956,14 @@ struct CDelaBella2 : IDelaBella2<T, I>
 							continue;
 						}
 
-						u = std::partition(v, v + n, p);
+						Vert* u = std::partition(v, v + n, p);
+						if (u == v || u == v + n)
+						{
+							// only possible if coordinates are out of range, or values are not rounded when stored
+							std::sort(v, v + n, p);
+							Progress(n);
+							continue;
+						}
 
 						#ifdef DELABELLA_AUTOTEST
 						assert(u != v && u != v + n);
@@ -3055,20 +3038,6 @@ struct CDelaBella2 : IDelaBella2<T, I>
 						if (half == bbox[2])
 							half = bbox[3];
 
-						Vert* u = v;
-						T temp = Y(v[0]);
-						for (int i = 0; i < n; i++)
-						{
-							T vy = Y(v[i]);
-							if (vy >= half)
-							{
-								u = v + i;
-								temp = vy;
-							}
-						}
-
-						half = temp;
-
 						struct
 						{
 							T Y(const Vert& v) const
@@ -3089,21 +3058,11 @@ struct CDelaBella2 : IDelaBella2<T, I>
 							}
 							bool operator () (const Vert& v) const
 							{
-								const T vy = Y(v);
-								if (vy == t)
-								{
-									if (v.y == u.y)
-										return v.x < u.x;
-									return v.y < u.y;
-								}
-								return vy < t;
-
-								//return Y(v) < t;
+								return Y(v) < t;
 							}
-							const Vert& u;
 							const T t;
 							const T yx, yy;
-						} p = { *u,half,yx,yy };
+						} p = { half, yx, yy };
 
 						if (bbox[0] == bbox[1] || n == 2)
 						{
@@ -3132,7 +3091,14 @@ struct CDelaBella2 : IDelaBella2<T, I>
 							continue;
 						}
 
-						u = std::partition(v, v + n, p);
+						Vert* u = std::partition(v, v + n, p);
+						if (u == v || u == v + n)
+						{
+							// only possible if coordinates are out of range, or values are not rounded when stored
+							std::sort(v, v + n, p);
+							Progress(n);
+							continue;
+						}
 
 						#ifdef DELABELLA_AUTOTEST
 						assert(u != v && u != v + n);
