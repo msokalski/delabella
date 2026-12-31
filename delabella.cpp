@@ -824,8 +824,8 @@ struct CDelaBella2 : IDelaBella2<T, I>
 				out_boundary_verts = points;
 
 				for (I j = 1; j < points; j++)
-					vert_alloc[j - 1].next = vert_alloc + vert_sub[j];
-				vert_alloc[points - 1].next = 0;
+					vert_alloc[vert_sub[j - 1]].next = vert_alloc + vert_sub[j];
+				vert_alloc[vert_sub[points - 1]].next = 0;
 
 				free(vert_sub);
 				return -points;

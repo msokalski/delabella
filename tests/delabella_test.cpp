@@ -273,6 +273,11 @@ static void TestTriangulate()
 	for (int i = 0; i < 10; i++)
 		line.Point(i, 2 * i);
 	Check(line.Triangulate(idb) < 0, test, "colinear points not detected");
+	const typename IDelaBella2<T, I>::Vertex* v = idb->GetFirstBoundaryVertex();
+	int num = 0;
+	for (; v; v = v->next, num++)
+		Check(!v->next || std::abs(v->next->i - v->i) == 1, test, "colinear points are not in order");
+	Check(num == 10, test, "colinear point is missing");
 
 	idb->Destroy();
 }
