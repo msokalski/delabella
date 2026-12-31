@@ -37,6 +37,14 @@
 #ifndef _PREDICATES_H_INCLUDED
 #define _PREDICATES_H_INCLUDED
 
+//rounding errors are lost if the compiler fuses multiplications with additions on its own
+//applies to the rest of the file which includes this one
+#if defined(__clang__)
+	#pragma STDC FP_CONTRACT OFF
+#elif defined(_MSC_VER)
+	#pragma fp_contract (off)
+#endif
+
 //@reference: https://www.cs.cmu.edu/~quake/robust.html
 
 namespace  predicates {
@@ -482,9 +490,9 @@ namespace detail {
 
 	template <typename T> const T ExpansionBase<T>::Splitter = static_cast<T>(
 #ifdef _PREDICATES_CXX11_IS_SUPPORTED
-		std::exp2((std::numeric_limits<T>::digits + std::numeric_limits<T>::digits/*%2*/) / 2 + 1)
+		std::exp2(T((std::numeric_limits<T>::digits + std::numeric_limits<T>::digits%2) / 2)) + 1
 #else
-		std::ldexp(T(1), (std::numeric_limits<T>::digits + std::numeric_limits<T>::digits/*%2*/) / 2 + 1)
+		std::ldexp(T(1), (std::numeric_limits<T>::digits + std::numeric_limits<T>::digits%2) / 2) + 1
 #endif
 	);
 }

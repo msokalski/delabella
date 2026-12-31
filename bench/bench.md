@@ -260,6 +260,81 @@ Platform details:
   </tbody>
  </table>
 
+# Refinement
+
+- **DLB** "Delabella"
+- **TRI** "Triangle"
+
+Both are asked for angles of at least 20 degrees, and not to split given edges. They insert about the same number of points in all tests.
+
+Platform details, different from the tests above:
+- macOS 27.0
+- CPU: Apple M1 Ultra
+- Apple clang 21, -O3
+
+## Inside of an outline
+
+A smooth outline with a hole is divided into edges, which are 4 times shorter at the hole. There are no other points in the input. Time includes everything from the outline to the finished mesh: triangulation, constraint edges, removing the outside, and refinement. Charts show it by the number of points in the mesh. All triangles meet the limits with both programs.
+
+Source code is in [outline.cpp](./outline.cpp).
+
+Charts have two lines for each program:
+
+- **total**, solid: everything from the outline to the finished mesh
+- **before refine**, dashed: the part of it needed for triangulation, constraint edges and removing the outside. The rest is spent on inserting points
+
+The two tests start from different outlines, so times of one should not be compared with the other. For a mesh of 1M points the outline has 6K points if size is limited, and 520K if only angles are. There, triangles reach across the empty inside at first, and every inserted point replaces more of them.
+
+In the first test triangles are also limited in size, to about the length of outer edges. Most points are inserted by refinement, nearly all of them in large meshes.
+
+<table>
+  <caption>Outline, limited angle and size</caption>
+  <tbody>
+    <tr>
+      <td>
+        <img alt="outline_size" src="./outline_size.svg" height="300">
+      </td>
+      <td>
+        <img alt="outline_size points" src="./outline_size.png" width="300">
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+In the second test only angles are limited, so triangles grow with the distance from the outline. About half of the points are on the outline.
+
+<table>
+  <caption>Outline, limited angle</caption>
+  <tbody>
+    <tr>
+      <td>
+        <img alt="outline_angle" src="./outline_angle.svg" height="300">
+      </td>
+      <td>
+        <img alt="outline_angle points" src="./outline_angle.png" width="300">
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+## Random points
+
+Time of refinement alone, by the number of points in the input. About half as many are inserted. All points are in one convex hull without constraint edges. Edges of the hull are not split, so smaller angles stay near it, about as many with both programs: 4% of triangles for 1K points, 0.4% for 100K.
+
+<table>
+  <caption>Uniform</caption>
+  <tbody>
+    <tr>
+      <td>
+        <img alt="refine" src="./refine.svg" height="300">
+      </td>
+      <td>
+        <img alt="refine points" src="./refine.png" width="300">
+      </td>
+    </tr>
+  </tbody>
+</table>
+
 <!--
 | Results | Example preview |
 | ------- | --------------- |
